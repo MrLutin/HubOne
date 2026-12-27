@@ -48,7 +48,6 @@ jobs:
           Puis ouvrir http://127.0.0.1:8080 dans un navigateur.
           Arrêter le serveur avec Ctrl+C.
           EOF
-          cp dist/hubone/TEST-BUILD.txt dist/hubone/TEST-BUILD.txt
       - uses: softprops/action-gh-release@v2
         with:
           body: |
