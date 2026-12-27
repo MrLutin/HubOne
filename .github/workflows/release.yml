@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -29,7 +31,8 @@ jobs:
         run: |
           mkdir -p dist/hubone
           install -m 0755 backend/target/x86_64-unknown-linux-gnu/release/hubone dist/hubone/hubone
-          cp -R frontend/dist dist/hubone/frontend
+          mkdir -p dist/hubone/frontend/dist
+          cp -R frontend/dist/. dist/hubone/frontend/dist/
           cp deploy/systemd/hubone.service dist/hubone/
           cp deploy/systemd/hubone-update.service dist/hubone/
           cp deploy/systemd/hubone-update.timer dist/hubone/
