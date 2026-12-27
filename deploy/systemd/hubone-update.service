@@ -6,5 +6,5 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=root
-ExecStart=/opt/hubone/current/hubone-update
+ExecStart=/opt/hubone/hubone-update
 TimeoutStartSec=10min

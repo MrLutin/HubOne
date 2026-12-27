@@ -36,6 +36,7 @@ jobs:
         run: |
           bash -n deploy/install.sh
           python3 deploy/test_update.py
+          bash deploy/test_install.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -48,8 +49,8 @@ jobs:
       - name: Smoke test CLI and kiosk
         working-directory: backend
         run: |
-          HUBONE_VERSION=0.0.0-test.6 cargo build
-          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.6"
+          HUBONE_VERSION=0.0.0-test.7 cargo build
+          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.7"
           target/debug/hubone --help | grep -F 'hubone reload'
           target/debug/hubone update extra && exit 1 || test "$?" = 2
           mkdir -p frontend/dist
@@ -58,4 +59,4 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/kiosk | grep -x kiosk
-          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.6'
+          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.7'
