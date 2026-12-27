@@ -28,7 +28,10 @@ cat > "$root/bin/curl" <<'EOF'
 [[ ! -e "$root/offline" ]] || exit 1
 echo "{\"status\":\"ok\",\"version\":\"$(cat "$root/opt/hubone/VERSION")\"}"
 EOF
-printf '#!/bin/bash\nexit 0\n' > "$root/bin/systemctl"
+cat > "$root/bin/systemctl" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$root/systemctl.log"
+EOF
 chmod +x "$root/bin/"*
 export PATH="$root/bin:$PATH"
 install_build() {
@@ -56,11 +59,13 @@ expect_rollback
 grep -qx original "$units/hubone.service"
 
 install_build 0.0.0-test.7
+grep -qx 'try-restart hubone-kiosk.service' "$root/systemctl.log"
 [[ "$(readlink -f "$cli")" == "$base/hubone" && ! -L "$base/current" && ! -e "$base/releases" ]]
 tar -xOzf "$backup" releases/0.0.0-test.6/VERSION | grep -qx 0.0.0-test.6
 expect_rollback
 [[ "$("$cli" --version)" == "HubOne 0.0.0-test.7" ]]
 install_build 0.0.0-test.8
+[[ "$(grep -cx 'try-restart hubone-kiosk.service' "$root/systemctl.log")" -eq 1 ]]
 [[ "$("$cli" --version)" == "HubOne 0.0.0-test.8" ]]
 [[ -x "$base/hubone-update" && -f "$base/frontend/dist/index.html" ]]
 [[ "$(find "$base" -mindepth 1 -maxdepth 1 | wc -l)" -eq 4 ]]

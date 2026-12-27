@@ -43,13 +43,16 @@ Run these commands from any directory, including over SSH.
 
 ```sh
 hubone update     # Check GitHub and install a newer Linux release
-hubone reload     # Restart the kiosk only
+hubone reload     # Refresh kiosk data in place
+hubone restart    # Restart the display if the browser is frozen
 hubone --version  # Show the installed version
 ```
 
 Administrative commands use sudo when run interactively. The display requires an existing `hubone-kiosk.service` pointing to `http://127.0.0.1:8080/kiosk`. The package does not install a browser.
 
-The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page before restarting an active display. If startup fails during an upgrade, it restores the previous release. An up-to-date installation keeps running uninterrupted.
+The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page and restores the previous release if startup fails. The first upgrade from a build without live refresh restarts the display once.
+
+The kiosk listens to the read-only stream at `/api/kiosk/events`. Running `hubone reload` signals the local service through systemd. Connected kiosk pages keep the displayed data until fresh data arrives. On a version change the same browser tab loads the new assets. The admin view stays open. Use `/kiosk?motion=off` for a still display. The dashboard includes local copies of Cinzel, Manrope and DM Mono with their font licenses.
 
 Inspect the schedule with `systemctl list-timers hubone-update.timer`. To switch to manual updates, run `sudo systemctl disable --now hubone-update.timer`.
 

@@ -35,23 +35,56 @@ function App() {
   const [now, setNow] = useState(new Date());
 
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(new Date()), 30_000);
-    fetch("/api/dashboard")
-      .then((response) => {
+    let pending: AbortController | undefined;
+    const refresh = async () => {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const get = async <T,>(path: string): Promise<T> => {
+        const response = await fetch(path, {
+          signal: request.signal,
+          cache: "no-store",
+        });
         if (!response.ok) throw new Error("API indisponible");
-        return response.json() as Promise<Dashboard>;
-      })
-      .then((data) => {
-        setDashboard(data);
-        setApiOnline(true);
-      })
-      .catch(() => setApiOnline(false));
-    fetch("/api/setup")
-      .then((response) => response.ok ? response.json() as Promise<SetupInfo> : Promise.reject())
-      .then(setSetupInfo)
-      .catch(() => setSetupInfo(null));
-    return () => window.clearInterval(tick);
-  }, []);
+        return response.json() as Promise<T>;
+      };
+
+      // Keep the last frame on screen until the next snapshot is ready.
+      const [data, setup] = await Promise.allSettled([
+        get<Dashboard>("/api/dashboard"),
+        get<SetupInfo>("/api/setup"),
+      ]);
+      if (request.signal.aborted) return;
+      if (data.status === "fulfilled") setDashboard(data.value);
+      if (setup.status === "fulfilled") setSetupInfo(setup.value);
+      setApiOnline(data.status === "fulfilled");
+      setNow(new Date());
+    };
+
+    const tick = window.setInterval(() => setNow(new Date()), 30_000);
+    void refresh();
+    const events = kiosk ? new EventSource("/api/kiosk/events") : null;
+    let previous: string | undefined;
+    if (events) {
+      events.onmessage = ({ data }: MessageEvent<string>) => {
+        const old = previous;
+        previous = data;
+        if (!old) return;
+        if (old.split("/")[0] !== data.split("/")[0]) {
+          // A new build needs its JS and CSS. Stay in the same browser session.
+          events.close();
+          window.location.reload();
+          return;
+        }
+        void refresh();
+      };
+    }
+    return () => {
+      events?.close();
+      pending?.abort();
+      window.clearInterval(tick);
+    };
+  }, [kiosk]);
 
   return kiosk ? (
     <KioskScreen now={now} dashboard={dashboard} apiOnline={apiOnline} setupInfo={setupInfo} />
@@ -64,6 +97,14 @@ function App() {
       setSection={setSection}
       setupInfo={setupInfo}
     />
+  );
+}
+
+function Rune() {
+  return (
+    <svg className="othala" aria-hidden="true" viewBox="0 0 48 64" fill="none" stroke="currentColor" strokeWidth="4" strokeLinejoin="round">
+      <path d="M5 60 42 25 24 5 6 25 43 60" />
+    </svg>
   );
 }
 
@@ -85,7 +126,7 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
 
       <div className="kiosk-layout">
         <aside className="kiosk-side left-side">
-          <div className="side-heading"><span className="rune">ᛟ</span> CHRONIQUES</div>
+          <div className="side-heading"><span className="rune"><Rune /></span> CHRONIQUES</div>
           <div className="side-rule" />
           <div className="kiosk-stat"><span>PROJETS EN VEILLE</span><strong>{dashboard ? number.format(dashboard.active_projects) : "—"}</strong></div>
           <div className="side-rule" />
@@ -99,9 +140,9 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
 
         <section className="presence" aria-label="Présence de Morwintar">
           <div className="presence-caption">VEILLE DE L’ARCHIMAGE</div>
-          <div className="arcane-stage">
+          <div className="arcane-stage" data-motion={new URLSearchParams(location.search).get("motion")}>
             <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
-            <div className="sigil-ring"><span className="sigil-mark">ᛟ</span><i className="sigil-dot dot-a" /><i className="sigil-dot dot-b" /><i className="sigil-dot dot-c" /></div>
+            <div className="sigil-ring"><span className="sigil-mark"><Rune /></span><i className="sigil-dot dot-a" /><i className="sigil-dot dot-b" /><i className="sigil-dot dot-c" /></div>
             <div className="light-core" />
           </div>
           <div className="presence-title"><span>GARDIEN DU FOYER</span><h1>Morwintar</h1><p>Les chemins sont ouverts. Je veille sur tes mondes.</p></div>
@@ -127,7 +168,7 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
 
 function SetupKioskScreen({ now, info }: { now: Date; info: SetupInfo }) {
   const time = new Intl.DateTimeFormat("fr-CA", { hour: "2-digit", minute: "2-digit" }).format(now);
-  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/kiosk"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span>ᛟ</span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div><div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
+  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/kiosk"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span><Rune /></span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div><div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
 }
 
 function AdminScreen({
