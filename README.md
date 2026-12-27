@@ -43,7 +43,7 @@ Run these commands from any directory, including over SSH.
 
 ```sh
 hubone update     # Check GitHub and install a newer Linux release
-hubone reload     # Refresh kiosk data in place
+hubone reload     # Reload all connected kiosk and admin pages like F5
 hubone restart    # Restart the display if the browser is frozen
 hubone --version  # Show the installed version and short Git commit
 ```
@@ -54,7 +54,11 @@ hubone --version  # Show the installed version and short Git commit
 
 The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page and restores the previous release if startup fails. The first upgrade from a build without live refresh restarts the display once.
 
-The kiosk listens to the read-only stream at `/api/kiosk/events`. Running `hubone reload` signals the local service through systemd. Connected kiosk pages keep the displayed data until fresh data arrives. On a version change the same browser tab loads the new assets. The admin view stays open. Use `/kiosk?motion=off` for a still display. The dashboard includes local copies of Cinzel, Manrope and DM Mono with their font licenses.
+Run `hubone reload` on the server to reload each open kiosk and admin page at its current URL. This is a full browser refresh, so save edits first. The browser process stays open. After upgrading from an older release, refresh any tab that still has the previous code once by hand.
+
+Both pages listen to the read-only stream at `/api/kiosk/events`. A change to the server version or refresh counter triggers one page reload. Visible pages also check `/api/health` every ten seconds and when they resume, so they can recover from a missed event. The first event establishes the baseline and does not cause a reload loop.
+
+Use `/kiosk?motion=off` for a still display. The dashboard includes local copies of Cinzel, Manrope and DM Mono with their font licenses.
 
 Inspect the schedule with `systemctl list-timers hubone-update.timer`. To switch to manual updates, run `sudo systemctl disable --now hubone-update.timer`.
 

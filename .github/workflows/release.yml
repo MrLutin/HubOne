@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.9
+        description: New test release tag, for example v0.0.0-test.10
         required: true
 
 permissions:
@@ -76,7 +76,7 @@ jobs:
 
           Commandes disponibles après installation
             hubone update     Installer la dernière version publiée
-            hubone reload     Actualiser le kiosque sans couper l’affichage
+            hubone reload     Recharger les pages kiosque et admin comme avec F5
             hubone restart    Redémarrer le navigateur en cas de blocage
             hubone --version  Afficher la version et le commit (alias : version, -V)
 
@@ -102,7 +102,9 @@ jobs:
 
             `hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du [commit de compilation](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}). Les scripts peuvent utiliser `hubone --version --raw`.
 
-            Utilisez `hubone update` pour installer la mise à jour. `hubone reload` actualise le contenu à l’écran et `hubone restart` relance le navigateur en cas de blocage.
+            `hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5, sur les appareils connectés. Les onglets actifs vérifient aussi le dernier signal toutes les dix secondes. `hubone restart` relance le navigateur de l’écran local en cas de blocage.
+
+            Après `hubone update`, rechargez manuellement une fois les onglets restés sur une ancienne version. Un rechargement complet peut faire perdre les modifications non enregistrées.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256

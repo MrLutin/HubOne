@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { followReloads } from "./liveReload";
 
 type Project = {
   name: string;
@@ -35,56 +36,34 @@ function App() {
   const [now, setNow] = useState(new Date());
 
   useEffect(() => {
-    let pending: AbortController | undefined;
-    const refresh = async () => {
-      pending?.abort();
-      const request = new AbortController();
-      pending = request;
-      const get = async <T,>(path: string): Promise<T> => {
-        const response = await fetch(path, {
-          signal: request.signal,
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("API indisponible");
-        return response.json() as Promise<T>;
-      };
+    const stop = followReloads();
+    const request = new AbortController();
+    const get = async <T,>(path: string): Promise<T> => {
+      const response = await fetch(path, {
+        signal: request.signal,
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("API indisponible");
+      return response.json() as Promise<T>;
+    };
 
-      // Keep the last frame on screen until the next snapshot is ready.
-      const [data, setup] = await Promise.allSettled([
-        get<Dashboard>("/api/dashboard"),
-        get<SetupInfo>("/api/setup"),
-      ]);
+    void Promise.allSettled([
+      get<Dashboard>("/api/dashboard"),
+      get<SetupInfo>("/api/setup"),
+    ]).then(([data, setup]) => {
       if (request.signal.aborted) return;
       if (data.status === "fulfilled") setDashboard(data.value);
       if (setup.status === "fulfilled") setSetupInfo(setup.value);
       setApiOnline(data.status === "fulfilled");
-      setNow(new Date());
-    };
+    });
 
     const tick = window.setInterval(() => setNow(new Date()), 30_000);
-    void refresh();
-    const events = kiosk ? new EventSource("/api/kiosk/events") : null;
-    let previous: string | undefined;
-    if (events) {
-      events.onmessage = ({ data }: MessageEvent<string>) => {
-        const old = previous;
-        previous = data;
-        if (!old) return;
-        if (old.split("/")[0] !== data.split("/")[0]) {
-          // A new build needs its JS and CSS. Stay in the same browser session.
-          events.close();
-          window.location.reload();
-          return;
-        }
-        void refresh();
-      };
-    }
     return () => {
-      events?.close();
-      pending?.abort();
+      stop();
+      request.abort();
       window.clearInterval(tick);
     };
-  }, [kiosk]);
+  }, []);
 
   return kiosk ? (
     <KioskScreen now={now} dashboard={dashboard} apiOnline={apiOnline} setupInfo={setupInfo} />
