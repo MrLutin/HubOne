@@ -49,8 +49,8 @@ jobs:
       - name: Smoke test CLI and kiosk
         working-directory: backend
         run: |
-          HUBONE_VERSION=0.0.0-test.7 cargo build
-          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.7"
+          HUBONE_VERSION=0.0.0-test.8 cargo build
+          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.8"
           target/debug/hubone --help | grep -F 'hubone reload'
           target/debug/hubone update extra && exit 1 || test "$?" = 2
           mkdir -p frontend/dist
@@ -59,4 +59,19 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/kiosk | grep -x kiosk
-          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.7'
+          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.8'
+          curl -fsSN http://127.0.0.1:8080/api/kiosk/events > events.log &
+          subscriber=$!
+          trap 'kill "$subscriber" "$server" || true' EXIT
+          for i in {1..50}; do
+            grep -qs 'data: 0.0.0-test.8/0' events.log && break
+            sleep 0.1
+          done
+          grep -F 'data: 0.0.0-test.8/0' events.log
+          kill -USR1 "$server"
+          for i in {1..50}; do
+            grep -qs 'data: 0.0.0-test.8/1' events.log && break
+            sleep 0.1
+          done
+          grep -F 'data: 0.0.0-test.8/1' events.log
+          kill -0 "$server"

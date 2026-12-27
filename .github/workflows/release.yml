@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.7
+        description: New test release tag, for example v0.0.0-test.8
         required: true
 
 permissions:
@@ -46,6 +46,9 @@ jobs:
           install -m 0755 backend/target/x86_64-unknown-linux-gnu/release/hubone dist/hubone/hubone
           mkdir -p dist/hubone/frontend/dist
           cp -R frontend/dist/. dist/hubone/frontend/dist/
+          for font in @fontsource-variable/cinzel @fontsource-variable/manrope @fontsource/dm-mono; do
+            cp "frontend/node_modules/$font/LICENSE" "dist/hubone/frontend/dist/LICENSE-${font##*/}.txt"
+          done
           cp deploy/systemd/hubone.service dist/hubone/
           cp deploy/systemd/hubone-update.service deploy/systemd/hubone-update.timer dist/hubone/
           install -m 0755 deploy/install.sh dist/hubone/install.sh
@@ -71,7 +74,8 @@ jobs:
 
           Commandes disponibles après installation
             hubone update     Installer la dernière version publiée
-            hubone reload     Relancer le kiosque si son service est installé
+            hubone reload     Actualiser le kiosque sans couper l’affichage
+            hubone restart    Redémarrer le navigateur en cas de blocage
             hubone --version  Afficher la version installée
 
           Le service démarre avec Linux et recherche les mises à jour chaque jour,
@@ -96,7 +100,7 @@ jobs:
 
             `hubone update` installe le programme directement dans `/opt/hubone`. La migration sauvegarde les anciennes versions dans une archive unique. Les données restent dans `/var/lib/hubone`.
 
-            `hubone reload` relance le kiosque existant. La vérification quotidienne inclut les préversions.
+            `hubone reload` actualise le contenu à l’écran sans fermer Chromium. Les polices sont locales et seuls les points lumineux se déplacent. `hubone restart` est réservé au dépannage. La vérification quotidienne inclut les préversions.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256

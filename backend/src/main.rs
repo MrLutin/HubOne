@@ -1,17 +1,24 @@
 use axum::{
+    extract::State,
     http::{header, StatusCode},
-    response::{AppendHeaders, IntoResponse, Response},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        AppendHeaders, IntoResponse, Response,
+    },
     routing::{get, post},
     Json, Router,
 };
 use qrcode::{render::svg, QrCode};
 use serde::Serialize;
 use std::{
+    convert::Infallible,
     env, fs,
     net::{SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     process::{self, Command},
 };
+use tokio::sync::watch;
+use tokio_stream::{wrappers::WatchStream, StreamExt};
 use tower_http::services::{ServeDir, ServeFile};
 
 fn version() -> &'static str {
@@ -19,7 +26,8 @@ fn version() -> &'static str {
 }
 
 const USAGE: &str = "hubone update     Installer la dernière version publiée
-hubone reload     Relancer le kiosque
+hubone reload     Actualiser le kiosque à l’écran
+hubone restart    Redémarrer le navigateur en cas de blocage
 hubone --version  Afficher la version";
 
 #[derive(Serialize)]
@@ -146,6 +154,27 @@ async fn dashboard() -> Json<Dashboard> {
     })
 }
 
+// The HTTP side only subscribes. Only the local service manager requests a refresh.
+async fn kiosk_events(State(refresh): State<watch::Sender<u64>>) -> impl IntoResponse {
+    let events = WatchStream::new(refresh.subscribe()).map(|sequence| {
+        let message = format!("{}/{sequence}", version());
+        Ok::<_, Infallible>(Event::default().data(message))
+    });
+    Sse::new(events).keep_alive(KeepAlive::default())
+}
+
+#[cfg(unix)]
+fn listen_for_reload(refresh: watch::Sender<u64>) {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    let mut reload = signal(SignalKind::user_defined1()).expect("cannot register SIGUSR1");
+    tokio::spawn(async move {
+        while reload.recv().await.is_some() {
+            refresh.send_modify(|sequence| *sequence += 1);
+        }
+    });
+}
+
 fn admin_command(args: &[&str]) {
     let status = Command::new("/usr/bin/sudo").args(args).status();
     match status {
@@ -169,6 +198,10 @@ fn main() {
         (Some("--version" | "-V"), None) => println!("HubOne {}", version()),
         (Some("update"), None) => admin_command(&["/opt/hubone/hubone-update"]),
         (Some("reload"), None) => {
+            admin_command(&["/usr/bin/systemctl", "reload", "hubone.service"]);
+            println!("Actualisation demandée.");
+        }
+        (Some("restart"), None) => {
             admin_command(&["/usr/bin/systemctl", "restart", "hubone-kiosk.service"]);
             println!("Kiosque relancé.");
         }
@@ -188,8 +221,13 @@ async fn serve() {
 
     let frontend = env::var("HUBONE_FRONTEND_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
     let index = format!("{frontend}/index.html");
+    let (refresh, _) = watch::channel(0_u64);
+    #[cfg(unix)]
+    listen_for_reload(refresh.clone());
 
     let app = Router::new()
+        .route("/api/kiosk/events", get(kiosk_events))
+        .with_state(refresh)
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard))
         .route("/api/setup", get(setup_info))

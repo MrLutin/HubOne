@@ -139,7 +139,9 @@ if (( first_timer )); then
 elif systemctl is-active --quiet hubone-update.timer; then
   systemctl restart hubone-update.timer
 fi
-if systemctl is-active --quiet hubone-kiosk.service; then
-  systemctl try-restart hubone-kiosk.service || fail "HubOne est installé. Relancez le kiosque avec hubone reload."
+# Only the first migration needs to start a browser that understands live updates.
+if ! grep -qs '^ExecReload=/bin/kill -USR1 ' "$stage/old/hubone.service" &&
+   systemctl is-active --quiet hubone-kiosk.service; then
+  systemctl try-restart hubone-kiosk.service || fail "HubOne est installé. Relancez le kiosque avec hubone restart."
 fi
 echo "HubOne $version installé."
