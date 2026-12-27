@@ -1,7 +1,10 @@
 [Unit]
 Description=Check for a HubOne release
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
 User=root
 ExecStart=/opt/hubone/bin/hubone-update
+TimeoutStartSec=10min

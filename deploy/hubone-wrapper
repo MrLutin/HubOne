@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == "update" ]]; then
+  if [[ $# -ne 1 ]]; then
+    echo "Usage : hubone update" >&2
+    exit 2
+  fi
+  exec sudo /opt/hubone/bin/hubone-update
+fi
+
+exec /opt/hubone/current/hubone "$@"

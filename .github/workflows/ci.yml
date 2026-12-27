@@ -32,8 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check installer syntax
-        run: bash -n deploy/install.sh
+      - name: Check deployment script syntax
+        run: bash -n deploy/install.sh deploy/hubone-update deploy/hubone-wrapper
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
