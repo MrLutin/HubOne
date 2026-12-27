@@ -32,13 +32,31 @@ jobs:
           mkdir -p dist/hubone/frontend/dist
           cp -R frontend/dist/. dist/hubone/frontend/dist/
           cp deploy/systemd/hubone.service dist/hubone/
-          cp deploy/systemd/hubone-update.service dist/hubone/
-          cp deploy/systemd/hubone-update.timer dist/hubone/
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
+      - name: Add test instructions
+        run: |
+          cat > dist/hubone/TEST-BUILD.txt <<'EOF'
+          HubOne 0.0.1 — BUILD DE TEST
+
+          Ce build sert à installer HubOne et à vérifier sa compatibilité ainsi que son fonctionnement.
+          Il s'agit d'un prototype de démonstration, pas d'une version de production.
+
+          Pour démarrer le tableau de bord :
+            ./hubone
+
+          Puis ouvrir http://127.0.0.1:8080 dans un navigateur.
+          Arrêter le serveur avec Ctrl+C.
+          EOF
+          cp dist/hubone/TEST-BUILD.txt dist/hubone/TEST-BUILD.txt
       - uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body: |
+            **BUILD DE TEST — HubOne 0.0.1**
+
+            Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
+
+            Il s'agit d'un prototype de démonstration, pas d'une version de production.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256
