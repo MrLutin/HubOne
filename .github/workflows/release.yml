@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag/release to rebuild, for example v0.0.1
+        required: true
+        default: v0.0.1
 
 permissions:
   contents: write
@@ -14,6 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,37 +34,46 @@ jobs:
       - run: npm --prefix frontend run build
       - run: cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
       - name: Assemble release archive
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
+          VERSION="${RELEASE_TAG#v}"
           mkdir -p dist/hubone
           install -m 0755 backend/target/x86_64-unknown-linux-gnu/release/hubone dist/hubone/hubone
           mkdir -p dist/hubone/frontend/dist
           cp -R frontend/dist/. dist/hubone/frontend/dist/
           cp deploy/systemd/hubone.service dist/hubone/
-          tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
-          sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
-      - name: Add test instructions
-        run: |
+          install -m 0755 deploy/install.sh dist/hubone/install.sh
+          printf '%s\n' "$VERSION" > dist/hubone/VERSION
           cat > dist/hubone/TEST-BUILD.txt <<'EOF'
-          HubOne 0.0.1 — BUILD DE TEST
+          HubOne — BUILD DE TEST
 
-          Ce build sert à installer HubOne et à vérifier sa compatibilité ainsi que son fonctionnement.
-          Il s'agit d'un prototype de démonstration, pas d'une version de production.
+          Ce paquet contient le tableau de bord, son installateur Linux et ce guide.
+          Il sert à vérifier la compatibilité et le fonctionnement de HubOne.
 
-          Pour démarrer le tableau de bord :
+          Démarrage portable (sans installation) :
             ./hubone
 
-          Puis ouvrir http://127.0.0.1:8080 dans un navigateur.
-          Arrêter le serveur avec Ctrl+C.
+          Ouvrir ensuite http://127.0.0.1:8080. Arrêter avec Ctrl+C.
+
+          Installation comme service systemd :
+            sudo ./install.sh
+
+          Le service démarre automatiquement avec Linux et reste accessible sur
+          http://127.0.0.1:8080 depuis l’iMac.
           EOF
+          tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
+          sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          overwrite_files: true
           body: |
             **BUILD DE TEST — HubOne 0.0.1**
 
             Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
 
-            Il s'agit d'un prototype de démonstration, pas d'une version de production.
+            Le paquet comprend un démarrage portable et un installateur systemd. Il s'agit d'un prototype de démonstration, pas d'une version de production.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256
-

@@ -8,9 +8,34 @@ HubOne is currently a prototype. The first demo displays sample project data fro
 
 - `frontend/` contains the React and Vite dashboard.
 - `backend/` contains the Rust HTTP service and API.
-- `deploy/systemd/` contains service templates for Linux deployment.
-- `scripts/` contains packaging helpers.
+- `deploy/systemd/` contains the systemd service template.
+- `deploy/install.sh` installs a packaged release as a systemd service.
 - `.github/workflows/` contains CI and release workflows.
+
+## Try the Linux test release
+
+Download `hubone-linux-x86_64.tar.gz` from the [latest release](https://github.com/MrLutin/HubOne/releases), then extract and enter the package:
+
+```sh
+tar -xzf hubone-linux-x86_64.tar.gz
+cd hubone
+```
+
+To run it without installing:
+
+```sh
+./hubone
+```
+
+Open `http://127.0.0.1:8080` in a browser and stop the server with Ctrl+C.
+
+To install it as a system service that starts with Linux:
+
+```sh
+sudo ./install.sh
+```
+
+The installer requires Ubuntu or another Linux distribution using systemd on x86_64. It installs HubOne under `/opt/hubone` and enables `hubone.service`.
 
 ## Development
 
