@@ -30,6 +30,9 @@ base=/opt/hubone
 units=/etc/systemd/system
 cli=/usr/local/bin/hubone
 backup=/var/backups/hubone
+kiosk_route_changed=0
+kiosk_route_files=()
+kiosk_route_backups=()
 [[ ! -L "$base" ]] || fail "Le dossier HubOne ne doit pas être un lien symbolique."
 if [[ ! -x "$base/hubone" || ! -f "$base/VERSION" ]]; then
   for item in hubone hubone-update VERSION frontend; do
@@ -65,12 +68,45 @@ healthy() {
   for attempt in {1..20}; do
     if curl -qfs --noproxy '*' --max-time 2 http://127.0.0.1:8080/api/health |
       /usr/bin/python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d.get("version")!=sys.argv[1] or d.get("status")!="ok")' "$version" 2>/dev/null &&
+      curl -qfs --noproxy '*' --max-time 2 http://127.0.0.1:8080/ -o /dev/null &&
+      curl -qfs --noproxy '*' --max-time 2 http://127.0.0.1:8080/admin -o /dev/null &&
       curl -qfs --noproxy '*' --max-time 2 http://127.0.0.1:8080/kiosk -o /dev/null; then
       return 0
     fi
     sleep 1
   done
   return 1
+}
+
+migrate_kiosk_route() {
+  local file index backup_path
+  local -a candidates=()
+  [[ -f "$units/hubone-kiosk.service" && ! -L "$units/hubone-kiosk.service" ]] &&
+    candidates+=("$units/hubone-kiosk.service")
+  shopt -s nullglob
+  for file in "$units/hubone-kiosk.service.d"/*.conf; do
+    [[ -f "$file" && ! -L "$file" ]] && candidates+=("$file")
+  done
+  shopt -u nullglob
+
+  for file in "${candidates[@]}"; do
+    grep -Fq 'http://127.0.0.1:8080/kiosk' "$file" || continue
+    index=${#kiosk_route_files[@]}
+    backup_path="$stage/old/kiosk-config/$index"
+    install -d -m 0700 "${backup_path%/*}"
+    cp -a -- "$file" "$backup_path"
+    kiosk_route_files+=("$file")
+    kiosk_route_backups+=("$backup_path")
+    sed -i -- 's|http://127\.0\.0\.1:8080/kiosk|http://127.0.0.1:8080/|g' "$file"
+    kiosk_route_changed=1
+  done
+
+  if (( kiosk_route_changed )); then
+    systemctl daemon-reload
+    if systemctl is-active --quiet hubone-kiosk.service; then
+      systemctl try-restart hubone-kiosk.service || fail "HubOne est installé. Relancez le kiosque avec hubone restart."
+    fi
+  fi
 }
 
 first_timer=0
@@ -85,7 +121,7 @@ done
 
 # A failed install must not destroy the last working files.
 rollback() {
-  local status=$? item
+  local status=$? item index
   trap - EXIT
   echo "Échec de l’installation. Restauration des fichiers précédents." >&2
   for item in "${managed[@]}"; do
@@ -103,7 +139,13 @@ rollback() {
       rm -f -- "$units/$item"
     fi
   done
+  for index in "${!kiosk_route_files[@]}"; do
+    cp -a -- "${kiosk_route_backups[$index]}" "${kiosk_route_files[$index]}"
+  done
   systemctl daemon-reload
+  if (( kiosk_route_changed )) && systemctl is-active --quiet hubone-kiosk.service; then
+    systemctl try-restart hubone-kiosk.service || true
+  fi
   if [[ -e "$stage/old/hubone.service" ]]; then
     systemctl restart hubone.service
   else
@@ -126,6 +168,7 @@ systemctl restart hubone.service
 healthy || fail "HubOne ne répond pas. Consultez journalctl -u hubone."
 systemctl enable --quiet hubone.service
 ln -sfnT "$base/hubone" "$cli"
+migrate_kiosk_route
 trap 'rm -rf -- "$stage"' EXIT
 
 if (( legacy )); then
@@ -139,8 +182,9 @@ if (( first_timer )); then
 elif systemctl is-active --quiet hubone-update.timer; then
   systemctl restart hubone-update.timer
 fi
-# Only the first migration needs to start a browser that understands live updates.
-if ! grep -qs '^ExecReload=/bin/kill -USR1 ' "$stage/old/hubone.service" &&
+# Restart once for the old display route or a browser that predates live updates.
+if ! (( kiosk_route_changed )) &&
+   ! grep -qs '^ExecReload=/bin/kill -USR1 ' "$stage/old/hubone.service" &&
    systemctl is-active --quiet hubone-kiosk.service; then
   systemctl try-restart hubone-kiosk.service || fail "HubOne est installé. Relancez le kiosque avec hubone restart."
 fi

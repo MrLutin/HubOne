@@ -28,7 +28,8 @@ const navItems: { id: AdminSection; label: string; icon: string }[] = [
 ];
 
 function App() {
-  const kiosk = window.location.pathname.replace(/\/$/, "") === "/kiosk";
+  const route = window.location.pathname.replace(/\/+$/, "") || "/";
+  const kiosk = route !== "/admin";
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [apiOnline, setApiOnline] = useState(false);
   const [setupInfo, setSetupInfo] = useState<SetupInfo | null>(null);
@@ -96,11 +97,11 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
     <main className="kiosk-screen">
       <div className="kiosk-grain" />
       <header className="kiosk-header">
-        <a className="kiosk-brand" href="/kiosk" aria-label="HubOne kiosk">
+        <a className="kiosk-brand" href="/" aria-label="HubOne kiosk">
           <span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span>
         </a>
         <div className="kiosk-date"><span>{date}</span><strong>{time}</strong></div>
-        <a className="admin-link" href="/" title="Ouvrir le panneau d’administration">⚙ <span>CONSEIL</span></a>
+        <a className="admin-link" href="/admin" title="Ouvrir le panneau d’administration">⚙ <span>CONSEIL</span></a>
       </header>
 
       <div className="kiosk-layout">
@@ -140,14 +141,14 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
         </aside>
       </div>
 
-      <footer className="kiosk-footer"><span><i className={apiOnline ? "good-dot" : "bad-dot"} /> HUBONE · VEILLE LOCALE</span><span>UN FOYER POUR TES MONDES</span><a href="/">ACCÈS AU CONSEIL ↗</a></footer>
+      <footer className="kiosk-footer"><span><i className={apiOnline ? "good-dot" : "bad-dot"} /> HUBONE · VEILLE LOCALE</span><span>UN FOYER POUR TES MONDES</span><a href="/admin">ACCÈS AU CONSEIL ↗</a></footer>
     </main>
   );
 }
 
 function SetupKioskScreen({ now, info }: { now: Date; info: SetupInfo }) {
   const time = new Intl.DateTimeFormat("fr-CA", { hour: "2-digit", minute: "2-digit" }).format(now);
-  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/kiosk"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span><Rune /></span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div><div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
+  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span><Rune /></span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div><div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
 }
 
 function AdminScreen({
@@ -177,11 +178,11 @@ function AdminScreen({
   return (
     <main className="admin-shell">
       <aside className="admin-rail">
-        <a href="/" className="admin-mark">H</a>
+        <a href="/admin" className="admin-mark">H</a>
         <div className="admin-nav">
           {navItems.map((item) => <button key={item.id} className={section === item.id ? "selected" : ""} onClick={() => setSection(item.id)} aria-label={item.label} title={item.label}>{item.icon}</button>)}
         </div>
-        <div className="rail-bottom"><a href="/kiosk" title="Voir le kiosk">◉</a><div className="admin-avatar">M</div></div>
+        <div className="rail-bottom"><a href="/" title="Voir le kiosk">◉</a><div className="admin-avatar">M</div></div>
       </aside>
       <section className="admin-main">
         <header className="admin-topbar"><div className="admin-wordmark">HUB<span>ONE</span><small>CONSEIL</small></div><div className="admin-top-right"><span className={`api-indicator ${apiOnline ? "connected" : ""}`}><i />{apiOnline ? "SERVICE EN LIGNE" : "SERVICE HORS LIGNE"}</span><span className="admin-date">{today}</span></div></header>
@@ -189,7 +190,7 @@ function AdminScreen({
           {section === "overview" && <Overview dashboard={dashboard} setupInfo={setupInfo} />}
           {section === "connections" && <Connections />}
           {section === "wakeworlds" && <WakeWorlds />}
-          <footer className="admin-footer"><span>HUBONE · ESPACE D’ADMINISTRATION</span><a href="/kiosk">Retour au kiosk ↗</a></footer>
+          <footer className="admin-footer"><span>HUBONE · ESPACE D’ADMINISTRATION</span><a href="/">Retour au kiosk ↗</a></footer>
         </div>
       </section>
     </main>
@@ -198,7 +199,7 @@ function AdminScreen({
 
 function Overview({ dashboard, setupInfo }: { dashboard: Dashboard | null; setupInfo: SetupInfo | null }) {
   return <>
-    <div className="admin-intro"><div><div className="admin-eyebrow">LE CONSEIL <span>/</span> VUE D’ENSEMBLE</div><h1>Bienvenue au conseil.</h1><p>Prépare le sanctuaire de Morwintar et rassemble tes mondes.</p></div><a className="gold-button" href="/kiosk">◉ <span>Voir le kiosk</span></a></div>
+    <div className="admin-intro"><div><div className="admin-eyebrow">LE CONSEIL <span>/</span> VUE D’ENSEMBLE</div><h1>Bienvenue au conseil.</h1><p>Prépare le sanctuaire de Morwintar et rassemble tes mondes.</p></div><a className="gold-button" href="/">◉ <span>Voir le kiosk</span></a></div>
     <section className="setup-banner"><div className="setup-seal">!</div><div className="setup-copy"><span>{setupInfo?.configured ? "SANCTUAIRE PRÊT" : "PREMIÈRE VISITE"}</span><strong>{setupInfo?.configured ? "La configuration initiale est terminée." : "Les réglages du sanctuaire restent à finaliser."}</strong><p>{setupInfo?.configured ? "Tu peux continuer à gérer les connexions et les WakeWorlds ci-dessous." : `Ouvre le conseil sur un appareil du même réseau : ${setupInfo?.admin_url ?? "adresse en cours de détection"}`}</p></div><button disabled={!setupInfo || setupInfo.configured} onClick={() => void finishSetup()}>{setupInfo?.configured ? "Configuration terminée" : "Terminer la configuration"} <span>↗</span></button></section>
     <div className="admin-section-title"><div><div className="admin-eyebrow">TON SANCTUAIRE</div><h2>Les fondations</h2></div><span className="prototype-tag">APERÇU</span></div>
     <section className="admin-stats"><article><span>PROJETS</span><strong>{dashboard ? number.format(dashboard.active_projects) : "—"}</strong><small>Chroniques en cours</small></article><article><span>CONNEXIONS</span><strong>0</strong><small>Aucun allié configuré</small></article><article><span>WAKEWORLDS</span><strong>0</strong><small>Aucun monde éveillé</small></article></section>

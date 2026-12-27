@@ -50,10 +50,10 @@ jobs:
         working-directory: backend
         run: |
           commit="$(git rev-parse HEAD)"
-          HUBONE_VERSION=0.0.0-test.8 HUBONE_COMMIT="$commit" cargo build
-          test "$(target/debug/hubone --version --raw)" = "0.0.0-test.8"
+          HUBONE_VERSION=0.0.0-test.11 HUBONE_COMMIT="$commit" cargo build
+          test "$(target/debug/hubone --version --raw)" = "0.0.0-test.11"
           for arg in --version version -V; do
-            test "$(target/debug/hubone "$arg")" = "HubOne v0.0.0 · Test 8 · Build (${commit:0:7})"
+            test "$(target/debug/hubone "$arg")" = "HubOne v0.0.0 · Test 11 · Build (${commit:0:7})"
           done
           for arg in update reload restart --version; do
             target/debug/hubone --help | grep -F "hubone $arg"
@@ -64,22 +64,24 @@ jobs:
           target/debug/hubone serve &
           server=$!
           trap 'kill "$server"' EXIT
-          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/kiosk | grep -x kiosk
-          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.8'
+          for path in / /admin /kiosk; do
+            curl -fsS --retry 5 --retry-connrefused "http://127.0.0.1:8080$path" | grep -x kiosk
+          done
+          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.11'
           curl -fsSN http://127.0.0.1:8080/api/kiosk/events > events.log &
           subscriber=$!
           trap 'kill "$subscriber" "$server" || true' EXIT
           for i in {1..50}; do
-            grep -qs 'data: 0.0.0-test.8/0' events.log && break
+            grep -qs 'data: 0.0.0-test.11/0' events.log && break
             sleep 0.1
           done
-          grep -F 'data: 0.0.0-test.8/0' events.log
+          grep -F 'data: 0.0.0-test.11/0' events.log
           kill -USR1 "$server"
           for i in {1..50}; do
-            grep -qs 'data: 0.0.0-test.8/1' events.log && break
+            grep -qs 'data: 0.0.0-test.11/1' events.log && break
             sleep 0.1
           done
-          grep -F 'data: 0.0.0-test.8/1' events.log
+          grep -F 'data: 0.0.0-test.11/1' events.log
           kill -0 "$server"
       - uses: actions/setup-node@v4
         with:
