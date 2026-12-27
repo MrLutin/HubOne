@@ -3,7 +3,7 @@ Description=Check for HubOne releases daily
 
 [Timer]
 OnBootSec=10min
-OnUnitActiveSec=24h
+OnCalendar=daily
 RandomizedDelaySec=30min
 Persistent=true
 

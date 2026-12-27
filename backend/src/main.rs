@@ -91,7 +91,7 @@ async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
         app: "HubOne",
-        version: env!("CARGO_PKG_VERSION"),
+        version: option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     })
 }
 

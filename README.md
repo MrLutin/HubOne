@@ -37,6 +37,8 @@ sudo ./install.sh
 
 The installer requires Ubuntu or another Linux distribution using systemd on x86_64. It installs HubOne under `/opt/hubone` and enables `hubone.service`.
 
+After installation, run `hubone update` to check GitHub and install the newest published release. The installer also enables a systemd timer that performs this check once a day. Updates are downloaded over HTTPS, checked against the release SHA-256 file, and only then installed. The kiosk and dashboard services restart as part of applying a release.
+
 ## Development
 
 Requirements are Node.js 22 or newer and Rust stable.

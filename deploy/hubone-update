@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="MrLutin/HubOne"
+api_url="https://api.github.com/repos/${repo}/releases?per_page=100"
+archive_name="hubone-linux-x86_64.tar.gz"
+checksum_name="${archive_name}.sha256"
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "Relancez la mise à jour avec sudo : sudo hubone update" >&2
+  exit 1
+fi
+
+for tool in curl python3 sha256sum tar systemctl; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Commande requise absente : $tool" >&2
+    exit 1
+  fi
+done
+
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+
+echo "Recherche de la dernière release HubOne sur GitHub..."
+curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 120 \
+  --header 'Accept: application/vnd.github+json' \
+  --header 'X-GitHub-Api-Version: 2022-11-28' \
+  "$api_url" -o "$tmp_dir/releases.json"
+
+mapfile -t release_info < <(python3 - "$tmp_dir/releases.json" "$archive_name" "$checksum_name" <<'PY'
+import json
+import sys
+
+path, archive_name, checksum_name = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    releases = json.load(source)
+
+for release in releases:
+    if release.get("draft"):
+        continue
+    assets = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets", [])}
+    if assets.get(archive_name) and assets.get(checksum_name):
+        print(release.get("tag_name", ""))
+        print(assets[archive_name])
+        print(assets[checksum_name])
+        break
+else:
+    raise SystemExit("Aucune release publiée avec l’archive et son checksum.")
+PY
+)
+
+if [[ "${#release_info[@]}" -ne 3 || -z "${release_info[0]}" ]]; then
+  echo "Réponse GitHub invalide : impossible de déterminer la dernière release." >&2
+  exit 1
+fi
+
+tag="${release_info[0]}"
+archive_url="${release_info[1]}"
+checksum_url="${release_info[2]}"
+version="${tag#v}"
+if [[ ! "$version" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+  echo "Tag de release invalide : $tag" >&2
+  exit 1
+fi
+
+installed_version=""
+if [[ -r /opt/hubone/current/VERSION ]]; then
+  installed_version="$(</opt/hubone/current/VERSION)"
+fi
+if [[ "$installed_version" == "$version" ]]; then
+  echo "HubOne $version est déjà à jour."
+  exit 0
+fi
+
+echo "Téléchargement de HubOne $version..."
+curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 300 \
+  "$archive_url" -o "$tmp_dir/$archive_name"
+curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 60 \
+  "$checksum_url" -o "$tmp_dir/$checksum_name"
+
+echo "Vérification SHA-256..."
+(cd "$tmp_dir" && sha256sum --check "$checksum_name")
+
+if ! tar -tzf "$tmp_dir/$archive_name" | awk '
+  /^\// || /(^|\/)\.\.($|\/)/ || $0 !~ /^hubone\// { bad = 1 }
+  END { exit bad }
+'; then
+  echo "Archive rejetée : chemins inattendus détectés." >&2
+  exit 1
+fi
+
+mkdir "$tmp_dir/unpacked"
+tar -xzf "$tmp_dir/$archive_name" -C "$tmp_dir/unpacked"
+if [[ ! -x "$tmp_dir/unpacked/hubone/install.sh" || "$(<"$tmp_dir/unpacked/hubone/VERSION")" != "$version" ]]; then
+  echo "Archive rejetée : la version extraite ne correspond pas au tag $tag." >&2
+  exit 1
+fi
+
+echo "Installation de HubOne $version..."
+(cd "$tmp_dir/unpacked/hubone" && ./install.sh)
+echo "HubOne $version est installé."

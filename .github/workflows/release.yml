@@ -32,7 +32,12 @@ jobs:
           targets: x86_64-unknown-linux-gnu
       - run: npm ci --prefix frontend
       - run: npm --prefix frontend run build
-      - run: cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
+      - name: Build HubOne with the release version
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          HUBONE_VERSION="$VERSION" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
       - name: Assemble release archive
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -43,7 +48,10 @@ jobs:
           mkdir -p dist/hubone/frontend/dist
           cp -R frontend/dist/. dist/hubone/frontend/dist/
           cp deploy/systemd/hubone.service dist/hubone/
+          cp deploy/systemd/hubone-update.service deploy/systemd/hubone-update.timer dist/hubone/
           install -m 0755 deploy/install.sh dist/hubone/install.sh
+          install -m 0755 deploy/hubone-update dist/hubone/hubone-update
+          install -m 0755 deploy/hubone-wrapper dist/hubone/hubone-wrapper
           printf '%s\n' "$VERSION" > dist/hubone/VERSION
           cat > dist/hubone/TEST-BUILD.txt <<'EOF'
           HubOne — BUILD DE TEST
