@@ -32,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check installer syntax
+        run: bash -n deploy/install.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -41,4 +43,3 @@ jobs:
       - run: cargo fmt --manifest-path backend/Cargo.toml -- --check
       - run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path backend/Cargo.toml
-
