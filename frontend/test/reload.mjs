@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 
-test("one reload per document, including a client without SSE", { timeout: 35000 }, async (t) => {
+test("kiosk routes, installable web app, and one reload per document", { timeout: 35000 }, async (t) => {
   const data = await mkdtemp(join(tmpdir(), "hubone-reload-"));
   const address = "127.0.0.1:18952";
   const binary = resolve("../backend/target/debug/hubone");
@@ -29,7 +29,7 @@ test("one reload per document, including a client without SSE", { timeout: 35000
   await once(server.stdout, "data");
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 
-  async function open(path, blockStream = false) {
+  async function open(path, expectedText, blockStream = false) {
     const page = await browser.newPage();
     if (blockStream) {
       await page.route("**/api/kiosk/events", (route) => route.abort());
@@ -43,15 +43,30 @@ test("one reload per document, including a client without SSE", { timeout: 35000
     );
     await page.goto(`http://${address}${path}`);
     await ready;
-    await page.getByText(path === "/" ? "Terminer la configuration" : "PREMIÈRE VEILLE").first().waitFor();
+    await page.getByText(expectedText).first().waitFor();
     return { page, documents };
   }
 
-  const kiosk = await open("/kiosk?motion=off");
-  const admin = await open("/");
-  const offlineStream = await open("/kiosk/", true);
+  const manifestResponse = await browser.newPage().then(async (page) => {
+    const response = await page.goto(`http://${address}/manifest.webmanifest`);
+    assert.ok(response?.ok());
+    const manifest = await response.json();
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.display, "fullscreen");
+    for (const icon of manifest.icons) {
+      const iconResponse = await page.request.get(`http://${address}${icon.src}`);
+      assert.ok(iconResponse.ok(), `${icon.src} must load`);
+    }
+    await page.close();
+    return response;
+  });
+  assert.ok(manifestResponse?.ok());
+
+  const kiosk = await open("/", "PREMIÈRE VEILLE");
+  const admin = await open("/admin", "Terminer la configuration");
+  const legacyKiosk = await open("/kiosk", "PREMIÈRE VEILLE", true);
   await writeFile(join(data, "setup-complete"), "configured\n");
-  const clients = [kiosk, admin, offlineStream];
+  const clients = [kiosk, admin, legacyKiosk];
   const reloaded = clients.map(async ({ page }, index) => {
     await page.waitForEvent("response", {
       predicate: (r) => r.request().isNavigationRequest() && r.ok(),

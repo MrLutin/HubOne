@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.10
+        description: New test release tag, for example v0.0.0-test.11
         required: true
 
 permissions:
@@ -82,7 +82,11 @@ jobs:
 
           Le service démarre avec Linux et recherche les mises à jour chaque jour,
           y compris les versions de test. L’administration est disponible sur le
-          réseau local au port 8080. Le kiosque utilise le chemin /kiosk.
+          réseau local au port 8080. Le kiosque est à la racine `/`, le panneau
+          d’administration sur `/admin`, et `/kiosk` reste disponible pour compatibilité.
+          Le manifeste et les icônes permettent l’ajout à l’écran d’accueil sur iPad.
+          L’installation comme web app sur ordinateur exige HTTPS dans le navigateur.
+          HubOne reste une application réseau et ne conserve pas de copie hors ligne.
           EOF
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256

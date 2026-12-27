@@ -96,7 +96,7 @@ fn admin_url() -> String {
         })
         .map(|address| address.ip().to_string())
         .unwrap_or_else(|_| "LAN_IP".to_owned());
-    format!("http://{lan_ip}:8080")
+    format!("http://{lan_ip}:8080/admin")
 }
 
 async fn setup_info() -> Json<SetupInfo> {
@@ -280,6 +280,8 @@ async fn serve() {
         .route_service("/index.html", ServeFile::new(&index))
         .route_service("/kiosk", ServeFile::new(&index))
         .route_service("/kiosk/", ServeFile::new(&index))
+        .route_service("/admin", ServeFile::new(&index))
+        .route_service("/admin/", ServeFile::new(&index))
         .layer(axum::middleware::map_response(no_store))
         .fallback_service(ServeDir::new(frontend));
 
