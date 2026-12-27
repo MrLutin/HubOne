@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.8
+        description: New test release tag, for example v0.0.0-test.9
         required: true
 
 permissions:
@@ -36,7 +36,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           VERSION="${RELEASE_TAG#v}"
-          HUBONE_VERSION="$VERSION" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          HUBONE_VERSION="$VERSION" HUBONE_COMMIT="$GITHUB_SHA" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
       - name: Assemble release archive
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -53,7 +54,8 @@ jobs:
           cp deploy/systemd/hubone-update.service deploy/systemd/hubone-update.timer dist/hubone/
           install -m 0755 deploy/install.sh dist/hubone/install.sh
           install -m 0755 deploy/hubone-update dist/hubone/hubone-update
-          test "$(dist/hubone/hubone --version)" = "HubOne $VERSION"
+          test "$(dist/hubone/hubone --version --raw)" = "$VERSION"
+          dist/hubone/hubone --version | grep -F "Build (${GITHUB_SHA:0:7})"
           printf '%s\n' "$VERSION" > dist/hubone/VERSION
           cat > dist/hubone/TEST-BUILD.txt <<'EOF'
           HubOne — BUILD DE TEST
@@ -76,7 +78,7 @@ jobs:
             hubone update     Installer la dernière version publiée
             hubone reload     Actualiser le kiosque sans couper l’affichage
             hubone restart    Redémarrer le navigateur en cas de blocage
-            hubone --version  Afficher la version installée
+            hubone --version  Afficher la version et le commit (alias : version, -V)
 
           Le service démarre avec Linux et recherche les mises à jour chaque jour,
           y compris les versions de test. L’administration est disponible sur le
@@ -98,9 +100,9 @@ jobs:
 
             Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
 
-            `hubone update` installe le programme directement dans `/opt/hubone`. La migration sauvegarde les anciennes versions dans une archive unique. Les données restent dans `/var/lib/hubone`.
+            `hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du [commit de compilation](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}). Les scripts peuvent utiliser `hubone --version --raw`.
 
-            `hubone reload` actualise le contenu à l’écran sans fermer Chromium. Les polices sont locales et seuls les points lumineux se déplacent. `hubone restart` est réservé au dépannage. La vérification quotidienne inclut les préversions.
+            Utilisez `hubone update` pour installer la mise à jour. `hubone reload` actualise le contenu à l’écran et `hubone restart` relance le navigateur en cas de blocage.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256

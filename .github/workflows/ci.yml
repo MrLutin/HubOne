@@ -49,10 +49,16 @@ jobs:
       - name: Smoke test CLI and kiosk
         working-directory: backend
         run: |
-          HUBONE_VERSION=0.0.0-test.8 cargo build
-          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.8"
-          target/debug/hubone --help | grep -F 'hubone reload'
-          target/debug/hubone update extra && exit 1 || test "$?" = 2
+          commit="$(git rev-parse HEAD)"
+          HUBONE_VERSION=0.0.0-test.8 HUBONE_COMMIT="$commit" cargo build
+          test "$(target/debug/hubone --version --raw)" = "0.0.0-test.8"
+          for arg in --version version -V; do
+            test "$(target/debug/hubone "$arg")" = "HubOne v0.0.0 · Test 8 · Build (${commit:0:7})"
+          done
+          for arg in update reload restart --version; do
+            target/debug/hubone --help | grep -F "hubone $arg"
+            target/debug/hubone "$arg" extra && exit 1 || test "$?" = 2
+          done
           mkdir -p frontend/dist
           echo kiosk > frontend/dist/index.html
           target/debug/hubone serve &

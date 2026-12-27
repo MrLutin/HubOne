@@ -21,7 +21,8 @@ sed -e "s|/opt/hubone|$base|g; s|/etc/systemd/system|$units|g" \
     install.sh > "$root/package/install.sh"
 cat > "$root/package/hubone" <<'EOF'
 #!/bin/bash
-echo "HubOne $(cat "$(dirname "$(readlink -f "$0")")/VERSION")"
+[[ "$*" == "--version --raw" ]] || exit 2
+cat "$(dirname "$(readlink -f "$0")")/VERSION"
 EOF
 cat > "$root/bin/curl" <<'EOF'
 #!/bin/bash
@@ -55,7 +56,7 @@ ln -s "$old" "$base/current"
 ln -s "$base/current/hubone" "$cli"
 echo original > "$units/hubone.service"
 expect_rollback
-[[ "$("$cli" --version)" == "HubOne 0.0.0-test.6" && ! -e "$backup" ]]
+[[ "$("$cli" --version --raw)" == "0.0.0-test.6" && ! -e "$backup" ]]
 grep -qx original "$units/hubone.service"
 
 install_build 0.0.0-test.7
@@ -63,10 +64,10 @@ grep -qx 'try-restart hubone-kiosk.service' "$root/systemctl.log"
 [[ "$(readlink -f "$cli")" == "$base/hubone" && ! -L "$base/current" && ! -e "$base/releases" ]]
 tar -xOzf "$backup" releases/0.0.0-test.6/VERSION | grep -qx 0.0.0-test.6
 expect_rollback
-[[ "$("$cli" --version)" == "HubOne 0.0.0-test.7" ]]
+[[ "$("$cli" --version --raw)" == "0.0.0-test.7" ]]
 install_build 0.0.0-test.8
 [[ "$(grep -cx 'try-restart hubone-kiosk.service' "$root/systemctl.log")" -eq 1 ]]
-[[ "$("$cli" --version)" == "HubOne 0.0.0-test.8" ]]
+[[ "$("$cli" --version --raw)" == "0.0.0-test.8" ]]
 [[ -x "$base/hubone-update" && -f "$base/frontend/dist/index.html" ]]
 [[ "$(find "$base" -mindepth 1 -maxdepth 1 | wc -l)" -eq 4 ]]
 grep -qx configured "$root/var/lib/hubone/setup-complete"
@@ -77,4 +78,4 @@ mv "$units" "$root/old-units"
 mkdir -p "$units"
 unlink "$cli"
 install_build 0.0.0-test.9
-[[ "$("$cli" --version)" == "HubOne 0.0.0-test.9" && ! -e "$base/releases" ]]
+[[ "$("$cli" --version --raw)" == "0.0.0-test.9" && ! -e "$base/releases" ]]

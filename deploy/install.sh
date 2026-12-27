@@ -58,7 +58,7 @@ install -m 0755 hubone hubone-update "$stage/new/"
 install -m 0644 VERSION "$stage/new/"
 cp -R frontend/dist/. "$stage/new/frontend/dist/"
 chmod -R u=rwX,go=rX "$stage/new/frontend"
-[[ "$("$stage/new/hubone" --version)" == "HubOne $version" ]] || fail "Version du binaire incorrecte."
+[[ "$("$stage/new/hubone" --version --raw)" == "$version" ]] || fail "Version du binaire incorrecte."
 
 healthy() {
   local attempt
