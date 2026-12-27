@@ -8,7 +8,7 @@ Type=simple
 User=hubone
 Group=hubone
 WorkingDirectory=/opt/hubone/current
-Environment=HUBONE_BIND=127.0.0.1:8080
+Environment=HUBONE_BIND=0.0.0.0:8080
 ExecStart=/opt/hubone/current/hubone
 Restart=on-failure
 RestartSec=3

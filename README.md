@@ -2,7 +2,7 @@
 
 An open, local-first dashboard for projects and AI assistants.
 
-HubOne is currently a prototype. The first demo displays sample project data from a local Rust service and a React dashboard. Assistant connectors, administration, kiosk startup, and automatic release updates are planned next.
+HubOne is currently a prototype. It has a Morwintar-themed full-screen kiosk at `/kiosk` and a separate administration view at `/` for connections and WakeWorlds. Those management APIs are still being built; the current data is demonstrative.
 
 ## Project layout
 
@@ -27,7 +27,7 @@ To run it without installing:
 ./hubone
 ```
 
-Open `http://127.0.0.1:8080` in a browser and stop the server with Ctrl+C.
+Open `http://127.0.0.1:8080` for administration or `http://127.0.0.1:8080/kiosk` for the display. Stop the service with Ctrl+C.
 
 To install it as a system service that starts with Linux:
 
@@ -63,7 +63,7 @@ npm --prefix frontend run build
 cargo run --manifest-path backend/Cargo.toml
 ```
 
-Open `http://127.0.0.1:8080`. The demo API binds to localhost by default. Set `HUBONE_BIND=0.0.0.0:8080` to make the demo reachable from another device on the same network.
+Open `http://127.0.0.1:8080` for administration or `http://127.0.0.1:8080/kiosk` for the kiosk. The systemd service listens on port 8080 on the local network.
 
 ## License
 
