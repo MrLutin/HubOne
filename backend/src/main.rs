@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::{header, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
         AppendHeaders, IntoResponse, Response,
@@ -46,7 +46,7 @@ fn version_label(tag: &str, commit: Option<&str>, link: bool) -> String {
 }
 
 const USAGE: &str = "hubone update     Installer la dernière version publiée
-hubone reload     Actualiser le kiosque à l’écran
+hubone reload     Actualiser les kiosques et les pages d’administration
 hubone restart    Redémarrer le navigateur en cas de blocage
 hubone --version  Afficher la version et le commit (alias : version, -V)";
 
@@ -55,6 +55,7 @@ struct Health {
     status: &'static str,
     app: &'static str,
     version: &'static str,
+    refresh: u64,
 }
 
 #[derive(Serialize)]
@@ -124,11 +125,13 @@ async fn complete_setup() -> Result<Json<SetupInfo>, (StatusCode, String)> {
     Ok(setup_info().await)
 }
 
-async fn health() -> Json<Health> {
+async fn health(State(refresh): State<watch::Sender<u64>>) -> Json<Health> {
+    let sequence = *refresh.borrow();
     Json(Health {
         status: "ok",
         app: "HubOne",
         version: version(),
+        refresh: sequence,
     })
 }
 
@@ -180,7 +183,10 @@ async fn kiosk_events(State(refresh): State<watch::Sender<u64>>) -> impl IntoRes
         let message = format!("{}/{sequence}", version());
         Ok::<_, Infallible>(Event::default().data(message))
     });
-    Sse::new(events).keep_alive(KeepAlive::default())
+    (
+        [("x-accel-buffering", "no")],
+        Sse::new(events).keep_alive(KeepAlive::default()),
+    )
 }
 
 #[cfg(unix)]
@@ -242,6 +248,13 @@ fn dispatch(args: &[&str], installed: bool, admin: impl FnOnce(&[&str])) {
     }
 }
 
+// Only the hashed assets served by the fallback can be reused across releases.
+async fn no_store(mut response: Response) -> Response {
+    let cache = HeaderValue::from_static("no-store, no-transform");
+    response.headers_mut().insert(header::CACHE_CONTROL, cache);
+    response
+}
+
 #[tokio::main]
 async fn serve() {
     let address: SocketAddr = env::var("HUBONE_BIND")
@@ -257,14 +270,17 @@ async fn serve() {
 
     let app = Router::new()
         .route("/api/kiosk/events", get(kiosk_events))
-        .with_state(refresh)
         .route("/api/health", get(health))
+        .with_state(refresh)
         .route("/api/dashboard", get(dashboard))
         .route("/api/setup", get(setup_info))
         .route("/api/setup/qr.svg", get(setup_qr))
         .route("/api/setup/complete", post(complete_setup))
+        .route_service("/", ServeFile::new(&index))
+        .route_service("/index.html", ServeFile::new(&index))
         .route_service("/kiosk", ServeFile::new(&index))
         .route_service("/kiosk/", ServeFile::new(&index))
+        .layer(axum::middleware::map_response(no_store))
         .fallback_service(ServeDir::new(frontend));
 
     let listener = tokio::net::TcpListener::bind(address)
