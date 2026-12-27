@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::{
     convert::Infallible,
     env, fs,
+    io::{self, IsTerminal},
     net::{SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     process::{self, Command},
@@ -25,10 +26,29 @@ fn version() -> &'static str {
     option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
+fn version_label(tag: &str, commit: Option<&str>, link: bool) -> String {
+    let release = match tag.split_once("-test.") {
+        Some((base, number)) => format!("v{base} · Test {number}"),
+        None => format!("v{tag}"),
+    };
+    let sha = commit.unwrap_or_default();
+    if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return format!("HubOne {release} · Build local");
+    }
+    let short = &sha[..7];
+    let hash = if link {
+        let url = format!("https://github.com/MrLutin/HubOne/commit/{sha}");
+        format!("\x1b]8;;{url}\x1b\\{short}\x1b]8;;\x1b\\")
+    } else {
+        short.to_owned()
+    };
+    format!("HubOne {release} · Build ({hash})")
+}
+
 const USAGE: &str = "hubone update     Installer la dernière version publiée
 hubone reload     Actualiser le kiosque à l’écran
 hubone restart    Redémarrer le navigateur en cas de blocage
-hubone --version  Afficher la version";
+hubone --version  Afficher la version et le commit (alias : version, -V)";
 
 #[derive(Serialize)]
 struct Health {
@@ -188,21 +208,31 @@ fn admin_command(args: &[&str]) {
 }
 
 fn main() {
-    let mut args = env::args().skip(1);
-    let command = args.next();
+    let args: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
     let installed = env::current_exe().is_ok_and(|p| p == Path::new("/opt/hubone/hubone"));
-    match (command.as_deref(), args.next()) {
-        (None, None) if !installed => serve(),
-        (Some("serve"), None) => serve(),
-        (None | Some("--help" | "-h"), None) => println!("{USAGE}"),
-        (Some("--version" | "-V"), None) => println!("HubOne {}", version()),
-        (Some("update"), None) => admin_command(&["/opt/hubone/hubone-update"]),
-        (Some("reload"), None) => {
-            admin_command(&["/usr/bin/systemctl", "reload", "hubone.service"]);
+    dispatch(&args, installed, admin_command);
+}
+
+fn dispatch(args: &[&str], installed: bool, admin: impl FnOnce(&[&str])) {
+    match args {
+        [] if !installed => serve(),
+        ["serve"] => serve(),
+        [] | ["--help" | "-h"] => println!("{USAGE}"),
+        ["--version" | "-V" | "version"] => {
+            let link = io::stdout().is_terminal()
+                && env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb");
+            let label = version_label(version(), option_env!("HUBONE_COMMIT"), link);
+            println!("{label}");
+        }
+        ["--version", "--raw"] => println!("{}", version()),
+        ["update"] => admin(&["/opt/hubone/hubone-update"]),
+        ["reload"] => {
+            admin(&["/usr/bin/systemctl", "reload", "hubone.service"]);
             println!("Actualisation demandée.");
         }
-        (Some("restart"), None) => {
-            admin_command(&["/usr/bin/systemctl", "restart", "hubone-kiosk.service"]);
+        ["restart"] => {
+            admin(&["/usr/bin/systemctl", "restart", "hubone-kiosk.service"]);
             println!("Kiosque relancé.");
         }
         _ => {
@@ -244,4 +274,46 @@ async fn serve() {
     axum::serve(listener, app)
         .await
         .expect("HubOne HTTP server stopped unexpectedly");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_labels() {
+        let sha = "13ed5be1a1330e7341095288838a79fb4e517176c73ecba5b87221d48a61e70a";
+        assert_eq!(
+            version_label("0.0.0-test.8", Some(sha), false),
+            "HubOne v0.0.0 · Test 8 · Build (13ed5be)"
+        );
+        assert_eq!(
+            version_label("1.2.3", Some(&sha[..40]), false),
+            "HubOne v1.2.3 · Build (13ed5be)"
+        );
+        let linked = version_label("1.2.3", Some(sha), true);
+        assert!(linked.contains(&format!("https://github.com/MrLutin/HubOne/commit/{sha}")));
+        for missing in [None, Some(""), Some("bad")] {
+            assert_eq!(
+                version_label("1.2.3", missing, true),
+                "HubOne v1.2.3 · Build local"
+            );
+        }
+    }
+
+    #[test]
+    fn admin_commands_use_the_expected_targets() {
+        let check = |command: &str, expected: &[&str]| {
+            let mut called = false;
+            dispatch(&[command], true, |args| {
+                assert_eq!(args, expected);
+                called = true;
+            });
+            assert!(called);
+        };
+        let systemctl = "/usr/bin/systemctl";
+        check("update", &["/opt/hubone/hubone-update"]);
+        check("reload", &[systemctl, "reload", "hubone.service"]);
+        check("restart", &[systemctl, "restart", "hubone-kiosk.service"]);
+    }
 }

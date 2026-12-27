@@ -45,10 +45,12 @@ Run these commands from any directory, including over SSH.
 hubone update     # Check GitHub and install a newer Linux release
 hubone reload     # Refresh kiosk data in place
 hubone restart    # Restart the display if the browser is frozen
-hubone --version  # Show the installed version
+hubone --version  # Show the installed version and short Git commit
 ```
 
-Administrative commands use sudo when run interactively. The display requires an existing `hubone-kiosk.service` pointing to `http://127.0.0.1:8080/kiosk`. The package does not install a browser.
+`hubone --version`, `hubone version` and `hubone -V` work offline without sudo. A test release prints a line such as `HubOne v0.0.0 · Test 8 · Build (13ed5be)`. The seven-character commit links to GitHub in compatible terminals. Scripts can use `hubone --version --raw` to read only `0.0.0-test.8`. GitHub Actions embeds the full commit at compile time. Local builds without `HUBONE_COMMIT` show `Build local`.
+
+`update`, `reload` and `restart` use sudo. The display requires an existing `hubone-kiosk.service` pointing to `http://127.0.0.1:8080/kiosk`. The package does not install a browser.
 
 The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page and restores the previous release if startup fails. The first upgrade from a build without live refresh restarts the display once.
 
