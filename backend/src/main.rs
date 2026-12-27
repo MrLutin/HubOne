@@ -85,16 +85,13 @@ async fn main() {
         .parse()
         .expect("HUBONE_BIND must be a valid socket address");
 
-    let frontend = env::var("HUBONE_FRONTEND_DIR")
-        .unwrap_or_else(|_| "frontend/dist".to_owned());
+    let frontend = env::var("HUBONE_FRONTEND_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
     let index = format!("{frontend}/index.html");
 
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard))
-        .fallback_service(
-            ServeDir::new(frontend).not_found_service(ServeFile::new(index)),
-        );
+        .fallback_service(ServeDir::new(frontend).not_found_service(ServeFile::new(index)));
 
     let listener = tokio::net::TcpListener::bind(address)
         .await
