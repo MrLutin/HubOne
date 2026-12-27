@@ -35,7 +35,9 @@ To install it as a system service that starts with Linux:
 sudo ./install.sh
 ```
 
-The installer targets Ubuntu 24.04 on x86_64 with systemd, Python 3.12, curl, sudo and flock. It installs HubOne under `/opt/hubone`, enables `hubone.service` and links the active binary to `/usr/local/bin/hubone`.
+The installer targets Ubuntu 24.04 on x86_64 with systemd, Python 3.12, curl, sudo, tar and flock. It enables `hubone.service` and links `/usr/local/bin/hubone` directly to `/opt/hubone/hubone`.
+
+The binary, updater, frontend and `VERSION` file stay in `/opt/hubone` across upgrades. Application data stays in `/var/lib/hubone`. When migrating from the versioned layout, the installer saves a verified copy of `current` and `releases` in `/var/backups/hubone/legacy.tar.gz` before retiring those paths. Later updates use temporary staging space only.
 
 Run these commands from any directory, including over SSH.
 

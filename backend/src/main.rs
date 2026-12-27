@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::{
     env, fs,
     net::{SocketAddr, UdpSocket},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{self, Command},
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -161,13 +161,13 @@ fn admin_command(args: &[&str]) {
 fn main() {
     let mut args = env::args().skip(1);
     let command = args.next();
-    let installed = env::current_exe().is_ok_and(|p| p.starts_with("/opt/hubone/releases"));
+    let installed = env::current_exe().is_ok_and(|p| p == Path::new("/opt/hubone/hubone"));
     match (command.as_deref(), args.next()) {
         (None, None) if !installed => serve(),
         (Some("serve"), None) => serve(),
         (None | Some("--help" | "-h"), None) => println!("{USAGE}"),
         (Some("--version" | "-V"), None) => println!("HubOne {}", version()),
-        (Some("update"), None) => admin_command(&["/opt/hubone/current/hubone-update"]),
+        (Some("update"), None) => admin_command(&["/opt/hubone/hubone-update"]),
         (Some("reload"), None) => {
             admin_command(&["/usr/bin/systemctl", "restart", "hubone-kiosk.service"]);
             println!("Kiosque relancé.");

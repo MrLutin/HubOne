@@ -7,9 +7,9 @@ Wants=network-online.target
 Type=simple
 User=hubone
 Group=hubone
-WorkingDirectory=/opt/hubone/current
+WorkingDirectory=/opt/hubone
 Environment=HUBONE_BIND=0.0.0.0:8080
-ExecStart=/opt/hubone/current/hubone serve
+ExecStart=/opt/hubone/hubone serve
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.6
+        description: New test release tag, for example v0.0.0-test.7
         required: true
 
 permissions:
@@ -66,6 +66,9 @@ jobs:
           Installation comme service systemd :
             sudo ./install.sh
 
+          Les fichiers du programme se trouvent dans /opt/hubone et les données
+          dans /var/lib/hubone. Les mises à jour réutilisent ces emplacements.
+
           Commandes disponibles après installation
             hubone update     Installer la dernière version publiée
             hubone reload     Relancer le kiosque si son service est installé
@@ -91,7 +94,9 @@ jobs:
 
             Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
 
-            Après installation, `hubone update` installe la dernière version et `hubone reload` relance le kiosque existant. La vérification quotidienne inclut les préversions.
+            `hubone update` installe le programme directement dans `/opt/hubone`. La migration sauvegarde les anciennes versions dans une archive unique. Les données restent dans `/var/lib/hubone`.
+
+            `hubone reload` relance le kiosque existant. La vérification quotidienne inclut les préversions.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256

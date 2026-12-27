@@ -14,7 +14,7 @@ import tempfile
 
 REPO = "MrLutin/HubOne"
 ARCHIVE = "hubone-linux-x86_64.tar.gz"
-CURRENT = Path("/opt/hubone/current")
+CURRENT = Path("/opt/hubone")
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-test\.(\d+))?", re.ASCII)
 
 

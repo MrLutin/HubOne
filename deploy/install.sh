@@ -11,7 +11,7 @@ for file in hubone frontend/dist/index.html hubone.service hubone-update hubone-
 done
 version="$(<VERSION)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-test\.[0-9]+)?$ ]] || fail "Version du paquet invalide."
-for tool in systemctl curl flock sudo; do
+for tool in systemctl curl flock sudo tar; do
   command -v "$tool" >/dev/null || fail "Installez $tool avant de continuer."
 done
 /usr/bin/python3 -I -c 'import hashlib, tarfile; assert hasattr(hashlib,"file_digest") and hasattr(tarfile,"data_filter")' ||
@@ -27,30 +27,39 @@ if ! id hubone >/dev/null 2>&1; then
 fi
 
 base=/opt/hubone
-release="$base/releases/$version"
 units=/etc/systemd/system
-install -d -o root -g root -m 0755 "$base" "$base/releases" /usr/local/bin
-install -d -o hubone -g hubone -m 0750 /var/lib/hubone
-previous="$(readlink -f "$base/current" || true)"
-stage="$(mktemp -d "$base/.install.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
-
-if [[ -e "$release" ]]; then
-  cmp -s hubone "$release/hubone" && cmp -s hubone-update "$release/hubone-update" ||
-    fail "Un autre paquet existe déjà pour cette version."
-else
-  install -d -m 0755 "$stage/new/frontend/dist"
-  install -m 0755 hubone hubone-update install.sh "$stage/new/"
-  install -m 0644 VERSION hubone.service hubone-update.service hubone-update.timer "$stage/new/"
-  cp -R frontend/dist/. "$stage/new/frontend/dist/"
-  chmod -R u=rwX,go=rX "$stage/new/frontend"
-  mv -T "$stage/new" "$release"
+cli=/usr/local/bin/hubone
+backup=/var/backups/hubone
+[[ ! -L "$base" ]] || fail "Le dossier HubOne ne doit pas être un lien symbolique."
+if [[ ! -x "$base/hubone" || ! -f "$base/VERSION" ]]; then
+  for item in hubone hubone-update VERSION frontend; do
+    [[ ! -e "$base/$item" && ! -L "$base/$item" ]] || fail "Fichier existant à conserver ($base/$item)."
+  done
 fi
-[[ "$("$release/hubone" --version)" == "HubOne $version" ]] || fail "Version du binaire incorrecte."
+install -d -o root -g root -m 0755 "$base" /usr/local/bin
+install -d -o hubone -g hubone -m 0750 /var/lib/hubone
+stage="$(mktemp -d "$base/.install.XXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
 
-activate() {
-  ln -s "$1" "$stage/link" && mv -Tf "$stage/link" "$base/current"
-}
+# Keep the previous layout intact until the new service is healthy.
+legacy=0
+if [[ -L "$base/current" && -d "$base/releases" && ! -L "$base/releases" ]]; then
+  previous="$(readlink -f "$base/current")"
+  if [[ "${previous%/*}" == "$base/releases" && -f "$previous/VERSION" && -x "$previous/hubone" ]]; then
+    legacy=1
+    install -d -o root -g root -m 0700 "$backup"
+    [[ ! -e "$backup/legacy.tar.gz" ]] || fail "Sauvegarde de migration déjà présente."
+    (cd "$base" && tar -czf "$stage/legacy.tar.gz" current releases && tar -dzf "$stage/legacy.tar.gz")
+  fi
+fi
+
+install -d -m 0755 "$stage/new/frontend/dist" "$stage/old"
+install -m 0755 hubone hubone-update "$stage/new/"
+install -m 0644 VERSION "$stage/new/"
+cp -R frontend/dist/. "$stage/new/frontend/dist/"
+chmod -R u=rwX,go=rX "$stage/new/frontend"
+[[ "$("$stage/new/hubone" --version)" == "HubOne $version" ]] || fail "Version du binaire incorrecte."
+
 healthy() {
   local attempt
   for attempt in {1..20}; do
@@ -64,29 +73,67 @@ healthy() {
   return 1
 }
 
-if [[ -f "$units/hubone.service" ]]; then
-  cp "$units/hubone.service" "$stage/previous.service"
-fi
-install -m 0644 "$release/hubone.service" "$units/hubone.service"
-systemctl daemon-reload
-systemctl enable --quiet hubone.service
-activate "$release"
-if ! systemctl restart hubone.service || ! healthy; then
-  if [[ -f "$stage/previous.service" && -x "$previous/hubone" && "$previous" != "$release" ]]; then
-    activate "$previous"
-    install -m 0644 "$stage/previous.service" "$units/hubone.service"
-    systemctl daemon-reload
-    systemctl restart hubone.service
-    fail "Échec du démarrage. Version précédente réactivée."
-  fi
-  fail "HubOne ne répond pas. Consultez journalctl -u hubone."
-fi
-
-ln -sfnT "$base/current/hubone" /usr/local/bin/hubone
 first_timer=0
 [[ -f "$units/hubone-update.timer" ]] || first_timer=1
-install -m 0644 "$release/hubone-update.service" "$release/hubone-update.timer" "$units/"
+managed=(hubone hubone-update VERSION frontend)
+services=(hubone.service hubone-update.service hubone-update.timer)
+for unit in "${services[@]}"; do
+  if [[ -e "$units/$unit" ]]; then
+    cp -a "$units/$unit" "$stage/old/"
+  fi
+done
+
+# A failed install must not destroy the last working files.
+rollback() {
+  local status=$? item
+  trap - EXIT
+  echo "Échec de l’installation. Restauration des fichiers précédents." >&2
+  for item in "${managed[@]}"; do
+    if [[ ! -e "$stage/new/$item" ]]; then
+      mv -T "$base/$item" "$stage/new/$item"
+    fi
+    if [[ -e "$stage/old/$item" || -L "$stage/old/$item" ]]; then
+      mv -T "$stage/old/$item" "$base/$item"
+    fi
+  done
+  for item in "${services[@]}"; do
+    if [[ -e "$stage/old/$item" || -L "$stage/old/$item" ]]; then
+      cp -aT "$stage/old/$item" "$units/$item"
+    else
+      rm -f -- "$units/$item"
+    fi
+  done
+  systemctl daemon-reload
+  if [[ -e "$stage/old/hubone.service" ]]; then
+    systemctl restart hubone.service
+  else
+    systemctl stop hubone.service || true
+  fi
+  rm -rf -- "$stage"
+  exit "$status"
+}
+
+trap rollback EXIT
+for item in "${managed[@]}"; do
+  if [[ -e "$base/$item" || -L "$base/$item" ]]; then
+    mv -T "$base/$item" "$stage/old/$item"
+  fi
+  mv -T "$stage/new/$item" "$base/$item"
+done
+install -m 0644 "${services[@]}" "$units/"
 systemctl daemon-reload
+systemctl restart hubone.service
+healthy || fail "HubOne ne répond pas. Consultez journalctl -u hubone."
+systemctl enable --quiet hubone.service
+ln -sfnT "$base/hubone" "$cli"
+trap 'rm -rf -- "$stage"' EXIT
+
+if (( legacy )); then
+  install -m 0600 "$stage/legacy.tar.gz" "$backup/legacy.tar.gz"
+  cmp "$stage/legacy.tar.gz" "$backup/legacy.tar.gz"
+  mv -T "$base/current" "$stage/legacy-link"
+  mv -T "$base/releases" "$stage/legacy-releases"
+fi
 if (( first_timer )); then
   systemctl enable --quiet --now hubone-update.timer
 elif systemctl is-active --quiet hubone-update.timer; then
