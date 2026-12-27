@@ -167,8 +167,8 @@ systemctl daemon-reload
 systemctl restart hubone.service
 healthy || fail "HubOne ne répond pas. Consultez journalctl -u hubone."
 systemctl enable --quiet hubone.service
-ln -sfnT "$base/hubone" "$cli"
 migrate_kiosk_route
+ln -sfnT "$base/hubone" "$cli"
 trap 'rm -rf -- "$stage"' EXIT
 
 if (( legacy )); then
