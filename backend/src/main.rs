@@ -1,6 +1,16 @@
-use axum::{routing::get, Json, Router};
+use axum::{
+    http::{header, StatusCode},
+    response::{AppendHeaders, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use qrcode::{render::svg, QrCode};
 use serde::Serialize;
-use std::{env, net::SocketAddr};
+use std::{
+    env, fs,
+    net::{SocketAddr, UdpSocket},
+    path::PathBuf,
+};
 use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Serialize)]
@@ -26,6 +36,55 @@ struct Project {
     status: &'static str,
     color: &'static str,
     next: &'static str,
+}
+
+#[derive(Serialize)]
+struct SetupInfo {
+    configured: bool,
+    admin_url: String,
+}
+
+fn data_dir() -> PathBuf {
+    env::var("HUBONE_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/var/lib/hubone"))
+}
+
+fn admin_url() -> String {
+    let lan_ip = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect("192.0.2.1:80")?;
+            socket.local_addr()
+        })
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|_| "LAN_IP".to_owned());
+    format!("http://{lan_ip}:8080")
+}
+
+async fn setup_info() -> Json<SetupInfo> {
+    Json(SetupInfo {
+        configured: data_dir().join("setup-complete").is_file(),
+        admin_url: admin_url(),
+    })
+}
+
+async fn setup_qr() -> Response {
+    let code = QrCode::new(admin_url().as_bytes()).expect("admin URL fits in a QR code");
+    let svg = code.render::<svg::Color>().min_dimensions(220, 220).build();
+    (
+        AppendHeaders([(header::CONTENT_TYPE, "image/svg+xml")]),
+        svg,
+    )
+        .into_response()
+}
+
+async fn complete_setup() -> Result<Json<SetupInfo>, (StatusCode, String)> {
+    let path = data_dir();
+    fs::create_dir_all(&path)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    fs::write(path.join("setup-complete"), b"configured\n")
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(setup_info().await)
 }
 
 async fn health() -> Json<Health> {
@@ -91,6 +150,9 @@ async fn main() {
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard))
+        .route("/api/setup", get(setup_info))
+        .route("/api/setup/qr.svg", get(setup_qr))
+        .route("/api/setup/complete", post(complete_setup))
         .fallback_service(ServeDir::new(frontend).not_found_service(ServeFile::new(index)));
 
     let listener = tokio::net::TcpListener::bind(address)
