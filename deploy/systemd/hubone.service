@@ -9,7 +9,7 @@ User=hubone
 Group=hubone
 WorkingDirectory=/opt/hubone/current
 Environment=HUBONE_BIND=0.0.0.0:8080
-ExecStart=/opt/hubone/current/hubone
+ExecStart=/opt/hubone/current/hubone serve
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
