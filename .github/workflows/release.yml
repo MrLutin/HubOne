@@ -64,10 +64,15 @@ jobs:
           EOF
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
-      - uses: softprops/action-gh-release@v2
+      - name: Create draft release and attach assets
+        id: release
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           overwrite_files: true
+          draft: true
+          prerelease: true
+          fail_on_published_release: true
           body: |
             **BUILD DE TEST — HubOne ${{ inputs.release_tag || github.ref_name }}**
 
@@ -77,3 +82,15 @@ jobs:
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256
+      - name: Publish release after assets are attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          curl --fail --silent --show-error --request PATCH \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data '{"draft":false}' \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}"
