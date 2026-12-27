@@ -10,8 +10,17 @@ use std::{
     env, fs,
     net::{SocketAddr, UdpSocket},
     path::PathBuf,
+    process::{self, Command},
 };
 use tower_http::services::{ServeDir, ServeFile};
+
+fn version() -> &'static str {
+    option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+const USAGE: &str = "hubone update     Installer la dernière version publiée
+hubone reload     Relancer le kiosque
+hubone --version  Afficher la version";
 
 #[derive(Serialize)]
 struct Health {
@@ -91,7 +100,7 @@ async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
         app: "HubOne",
-        version: option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+        version: version(),
     })
 }
 
@@ -137,8 +146,41 @@ async fn dashboard() -> Json<Dashboard> {
     })
 }
 
+fn admin_command(args: &[&str]) {
+    let status = Command::new("/usr/bin/sudo").args(args).status();
+    match status {
+        Ok(result) if result.success() => {}
+        Ok(result) => process::exit(result.code().unwrap_or(1)),
+        Err(error) => {
+            eprintln!("Impossible de lancer sudo ({error}).");
+            process::exit(1);
+        }
+    }
+}
+
+fn main() {
+    let mut args = env::args().skip(1);
+    let command = args.next();
+    let installed = env::current_exe().is_ok_and(|p| p.starts_with("/opt/hubone/releases"));
+    match (command.as_deref(), args.next()) {
+        (None, None) if !installed => serve(),
+        (Some("serve"), None) => serve(),
+        (None | Some("--help" | "-h"), None) => println!("{USAGE}"),
+        (Some("--version" | "-V"), None) => println!("HubOne {}", version()),
+        (Some("update"), None) => admin_command(&["/opt/hubone/current/hubone-update"]),
+        (Some("reload"), None) => {
+            admin_command(&["/usr/bin/systemctl", "restart", "hubone-kiosk.service"]);
+            println!("Kiosque relancé.");
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            process::exit(2);
+        }
+    }
+}
+
 #[tokio::main]
-async fn main() {
+async fn serve() {
     let address: SocketAddr = env::var("HUBONE_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()
@@ -153,7 +195,9 @@ async fn main() {
         .route("/api/setup", get(setup_info))
         .route("/api/setup/qr.svg", get(setup_qr))
         .route("/api/setup/complete", post(complete_setup))
-        .fallback_service(ServeDir::new(frontend).not_found_service(ServeFile::new(index)));
+        .route_service("/kiosk", ServeFile::new(&index))
+        .route_service("/kiosk/", ServeFile::new(&index))
+        .fallback_service(ServeDir::new(frontend));
 
     let listener = tokio::net::TcpListener::bind(address)
         .await

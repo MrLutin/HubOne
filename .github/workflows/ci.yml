@@ -32,8 +32,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check deployment script syntax
-        run: bash -n deploy/install.sh deploy/hubone-update deploy/hubone-wrapper
+      - name: Check Linux deployment
+        run: |
+          bash -n deploy/install.sh
+          python3 deploy/test_update.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -43,3 +45,17 @@ jobs:
       - run: cargo fmt --manifest-path backend/Cargo.toml -- --check
       - run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path backend/Cargo.toml
+      - name: Smoke test CLI and kiosk
+        working-directory: backend
+        run: |
+          HUBONE_VERSION=0.0.0-test.6 cargo build
+          test "$(target/debug/hubone --version)" = "HubOne 0.0.0-test.6"
+          target/debug/hubone --help | grep -F 'hubone reload'
+          target/debug/hubone update extra && exit 1 || test "$?" = 2
+          mkdir -p frontend/dist
+          echo kiosk > frontend/dist/index.html
+          target/debug/hubone serve &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/kiosk | grep -x kiosk
+          curl -fsS http://127.0.0.1:8080/api/health | grep -F '0.0.0-test.6'

@@ -7,9 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag/release to rebuild, for example v0.0.0-test.3
+        description: New test release tag, for example v0.0.0-test.6
         required: true
-        default: v0.0.0-test.3
 
 permissions:
   contents: write
@@ -51,7 +50,7 @@ jobs:
           cp deploy/systemd/hubone-update.service deploy/systemd/hubone-update.timer dist/hubone/
           install -m 0755 deploy/install.sh dist/hubone/install.sh
           install -m 0755 deploy/hubone-update dist/hubone/hubone-update
-          install -m 0755 deploy/hubone-wrapper dist/hubone/hubone-wrapper
+          test "$(dist/hubone/hubone --version)" = "HubOne $VERSION"
           printf '%s\n' "$VERSION" > dist/hubone/VERSION
           cat > dist/hubone/TEST-BUILD.txt <<'EOF'
           HubOne — BUILD DE TEST
@@ -67,8 +66,14 @@ jobs:
           Installation comme service systemd :
             sudo ./install.sh
 
-          Le service démarre automatiquement avec Linux et reste accessible sur
-          http://127.0.0.1:8080 depuis l’iMac.
+          Commandes disponibles après installation
+            hubone update     Installer la dernière version publiée
+            hubone reload     Relancer le kiosque si son service est installé
+            hubone --version  Afficher la version installée
+
+          Le service démarre avec Linux et recherche les mises à jour chaque jour,
+          y compris les versions de test. L’administration est disponible sur le
+          réseau local au port 8080. Le kiosque utilise le chemin /kiosk.
           EOF
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
@@ -80,13 +85,13 @@ jobs:
           overwrite_files: true
           draft: true
           prerelease: true
-          fail_on_published_release: true
+          target_commitish: ${{ github.sha }}
           body: |
             **BUILD DE TEST — HubOne ${{ inputs.release_tag || github.ref_name }}**
 
             Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
 
-            Le paquet comprend un démarrage portable et un installateur systemd. Il s'agit d'un prototype de démonstration, pas d'une version de production.
+            Après installation, `hubone update` installe la dernière version et `hubone reload` relance le kiosque existant. La vérification quotidienne inclut les préversions.
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256

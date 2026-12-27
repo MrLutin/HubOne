@@ -35,9 +35,21 @@ To install it as a system service that starts with Linux:
 sudo ./install.sh
 ```
 
-The installer requires Ubuntu or another Linux distribution using systemd on x86_64. It installs HubOne under `/opt/hubone` and enables `hubone.service`.
+The installer targets Ubuntu 24.04 on x86_64 with systemd, Python 3.12, curl, sudo and flock. It installs HubOne under `/opt/hubone`, enables `hubone.service` and links the active binary to `/usr/local/bin/hubone`.
 
-After installation, run `hubone update` to check GitHub and install the newest published release. The installer also enables a systemd timer that performs this check once a day. Updates are downloaded over HTTPS, checked against the release SHA-256 file, and only then installed. The kiosk and dashboard services restart as part of applying a release.
+Run these commands from any directory, including over SSH.
+
+```sh
+hubone update     # Check GitHub and install a newer Linux release
+hubone reload     # Restart the kiosk only
+hubone --version  # Show the installed version
+```
+
+Administrative commands use sudo when run interactively. The display requires an existing `hubone-kiosk.service` pointing to `http://127.0.0.1:8080/kiosk`. The package does not install a browser.
+
+The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page before restarting an active display. If startup fails during an upgrade, it restores the previous release. An up-to-date installation keeps running uninterrupted.
+
+Inspect the schedule with `systemctl list-timers hubone-update.timer`. To switch to manual updates, run `sudo systemctl disable --now hubone-update.timer`.
 
 ## Development
 

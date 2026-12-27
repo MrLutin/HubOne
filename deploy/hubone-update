@@ -1,101 +1,101 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/python3 -I
+"""Install the newest published HubOne Linux build, manually or from systemd."""
 
-repo="MrLutin/HubOne"
-api_url="https://api.github.com/repos/${repo}/releases?per_page=100"
-archive_name="hubone-linux-x86_64.tar.gz"
-checksum_name="${archive_name}.sha256"
-
-if [[ "$(id -u)" -ne 0 ]]; then
-  echo "Relancez la mise à jour avec sudo : sudo hubone update" >&2
-  exit 1
-fi
-
-for tool in curl python3 sha256sum tar systemctl; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Commande requise absente : $tool" >&2
-    exit 1
-  fi
-done
-
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
-
-echo "Recherche de la dernière release HubOne sur GitHub..."
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 120 \
-  --header 'Accept: application/vnd.github+json' \
-  --header 'X-GitHub-Api-Version: 2022-11-28' \
-  "$api_url" -o "$tmp_dir/releases.json"
-
-mapfile -t release_info < <(python3 - "$tmp_dir/releases.json" "$archive_name" "$checksum_name" <<'PY'
+import fcntl
+import hashlib
 import json
+import os
+from pathlib import Path
+import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 
-path, archive_name, checksum_name = sys.argv[1:]
-with open(path, encoding="utf-8") as source:
-    releases = json.load(source)
+REPO = "MrLutin/HubOne"
+ARCHIVE = "hubone-linux-x86_64.tar.gz"
+CURRENT = Path("/opt/hubone/current")
+TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-test\.(\d+))?", re.ASCII)
 
-for release in releases:
-    if release.get("draft"):
-        continue
-    assets = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets", [])}
-    if assets.get(archive_name) and assets.get(checksum_name):
-        print(release.get("tag_name", ""))
-        print(assets[archive_name])
-        print(assets[checksum_name])
-        break
-else:
-    raise SystemExit("Aucune release publiée avec l’archive et son checksum.")
-PY
-)
 
-if [[ "${#release_info[@]}" -ne 3 || -z "${release_info[0]}" ]]; then
-  echo "Réponse GitHub invalide : impossible de déterminer la dernière release." >&2
-  exit 1
-fi
+def version_key(tag):
+    match = TAG.fullmatch(tag)
+    if not match:
+        raise ValueError(f"Version HubOne non reconnue ({tag}).")
+    major, minor, patch, test = match.groups()
+    return int(major), int(minor), int(patch), test is None, int(test or 0)
 
-tag="${release_info[0]}"
-archive_url="${release_info[1]}"
-checksum_url="${release_info[2]}"
-version="${tag#v}"
-if [[ ! "$version" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-  echo "Tag de release invalide : $tag" >&2
-  exit 1
-fi
 
-installed_version=""
-if [[ -r /opt/hubone/current/VERSION ]]; then
-  installed_version="$(</opt/hubone/current/VERSION)"
-fi
-if [[ "$installed_version" == "$version" ]]; then
-  echo "HubOne $version est déjà à jour."
-  exit 0
-fi
+def candidate(releases, installed):
+    # Publication order matters: this repository renumbered its early test builds.
+    published = [r for r in releases if not r["draft"] and r.get("published_at")]
+    for release in sorted(published, key=lambda r: r["published_at"], reverse=True):
+        tag = release["tag_name"]
+        if tag == installed:
+            return None
+        assets = {a["name"]: a for a in release["assets"] if a["state"] == "uploaded"}
+        if not TAG.fullmatch(tag) or not {ARCHIVE, ARCHIVE + ".sha256"} <= assets.keys():
+            continue
+        if version_key(tag) <= version_key(installed):
+            return None
+        return tag, assets[ARCHIVE].get("digest")
+    raise ValueError("Aucune version Linux complète publiée sur GitHub.")
 
-echo "Téléchargement de HubOne $version..."
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 300 \
-  "$archive_url" -o "$tmp_dir/$archive_name"
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 60 \
-  "$checksum_url" -o "$tmp_dir/$checksum_name"
 
-echo "Vérification SHA-256..."
-(cd "$tmp_dir" && sha256sum --check "$checksum_name")
+def fetch(url, destination):
+    subprocess.run([
+        "/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+        "--retry", "2", "--connect-timeout", "15", "--max-time", "180",
+        "--output", str(destination), url,
+    ], check=True)
 
-if ! tar -tzf "$tmp_dir/$archive_name" | awk '
-  /^\// || /(^|\/)\.\.($|\/)/ || $0 !~ /^hubone\// { bad = 1 }
-  END { exit bad }
-'; then
-  echo "Archive rejetée : chemins inattendus détectés." >&2
-  exit 1
-fi
 
-mkdir "$tmp_dir/unpacked"
-tar -xzf "$tmp_dir/$archive_name" -C "$tmp_dir/unpacked"
-if [[ ! -x "$tmp_dir/unpacked/hubone/install.sh" || "$(<"$tmp_dir/unpacked/hubone/VERSION")" != "$version" ]]; then
-  echo "Archive rejetée : la version extraite ne correspond pas au tag $tag." >&2
-  exit 1
-fi
+def unpack(folder, tag, digest):
+    archive = folder / ARCHIVE
+    checksum = (folder / (ARCHIVE + ".sha256")).read_text(encoding="ascii").strip()
+    with archive.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if checksum != f"{actual}  {ARCHIVE}" or (digest and digest != f"sha256:{actual}"):
+        raise ValueError("La somme SHA-256 du paquet est incorrecte.")
+    with tarfile.open(archive, "r:gz") as package:
+        for entry in package.getmembers():
+            parts = Path(entry.name).parts
+            if not parts or parts[0] != "hubone" or ".." in parts or not (entry.isdir() or entry.isfile()):
+                raise ValueError("L’archive contient une entrée non autorisée.")
+        package.extractall(folder, filter="data")
+    root = folder / "hubone"
+    if (root / "VERSION").read_text().strip() != tag[1:]:
+        raise ValueError("La version du paquet diffère du tag GitHub.")
+    return root
 
-echo "Installation de HubOne $version..."
-(cd "$tmp_dir/unpacked/hubone" && ./install.sh)
-echo "HubOne $version est installé."
+
+def update(folder):
+    installed = "v" + (CURRENT / "VERSION").read_text().strip()
+    print("Recherche de mises à jour…", flush=True)
+    metadata = folder / "releases.json"
+    fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=100", metadata)
+    release = candidate(json.loads(metadata.read_text()), installed)
+    if not release:
+        print(f"HubOne {installed} est à jour.")
+        return
+    tag, digest = release
+    print(f"Installation de HubOne {tag}…", flush=True)
+    for name in (ARCHIVE + ".sha256", ARCHIVE):
+        fetch(f"https://github.com/{REPO}/releases/download/{tag}/{name}", folder / name)
+    root = unpack(folder, tag, digest)
+    subprocess.run(["/bin/bash", str(root / "install.sh")], cwd=root, check=True)
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit("Lancez hubone update avec les droits administrateur.")
+    try:
+        with open("/run/hubone-update.lock", "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit("Une mise à jour est déjà en cours.")
+            with tempfile.TemporaryDirectory() as folder_name:
+                update(Path(folder_name))
+    except (OSError, ValueError, TypeError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Mise à jour interrompue. {error}")
