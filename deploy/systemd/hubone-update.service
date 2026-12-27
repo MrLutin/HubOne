@@ -1,0 +1,7 @@
+[Unit]
+Description=Check for a HubOne release
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/hubone/bin/hubone-update

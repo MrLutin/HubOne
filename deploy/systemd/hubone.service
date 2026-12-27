@@ -1,0 +1,22 @@
+[Unit]
+Description=HubOne local dashboard service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hubone
+Group=hubone
+WorkingDirectory=/opt/hubone/current
+Environment=HUBONE_BIND=127.0.0.1:8080
+ExecStart=/opt/hubone/current/hubone
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hubone
+
+[Install]
+WantedBy=multi-user.target
