@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   linux-x86_64:
@@ -157,6 +158,66 @@ jobs:
           EOF
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
+      - name: Write release notes with the source PR commits
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
+          RELEASE_LABEL: ${{ steps.channel.outputs.label }}
+          RELEASE_ISSUER: ${{ steps.channel.outputs.issuer }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const commitSha = process.env.RELEASE_COMMIT;
+            const { data: associatedPulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner,
+              repo,
+              commit_sha: commitSha,
+            });
+            const pull = associatedPulls.find((item) => item.merged_at && item.base.ref === 'main')
+              || associatedPulls[0];
+
+            let commits;
+            if (pull) {
+              commits = await github.paginate(github.rest.pulls.listCommits, {
+                owner,
+                repo,
+                pull_number: pull.number,
+                per_page: 100,
+              });
+            } else {
+              const { data } = await github.rest.repos.getCommit({ owner, repo, ref: commitSha });
+              commits = [data];
+            }
+
+            const escapeMarkdown = (value) => value.replace(/[\\`*_{}\[\]()<>#+.!|]/g, '\\$&');
+            const lines = [
+              `**${process.env.RELEASE_LABEL} — HubOne ${process.env.RELEASE_TAG}**`,
+              '',
+              `Issuer OIDC intégré au binaire : \`${process.env.RELEASE_ISSUER}\`.`,
+              '',
+            ];
+            if (pull) {
+              lines.push(`PR source : [#${pull.number} — ${escapeMarkdown(pull.title)}](${pull.html_url})`, '');
+            } else {
+              lines.push(`Commit source : [\`${commitSha.slice(0, 7)}\`](https://github.com/${owner}/${repo}/commit/${commitSha})`, '');
+            }
+            lines.push('Commits inclus :');
+            for (const item of commits) {
+              const sha = item.sha;
+              const message = (item.commit?.message || 'commit sans message').split(/\r?\n/, 1)[0].trim();
+              lines.push(`- [\`${sha.slice(0, 7)}\`](${item.html_url}) — ${escapeMarkdown(message)}`);
+            }
+            lines.push(
+              '',
+              '`hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du commit de compilation. Les scripts peuvent utiliser `hubone --version --raw`.',
+              '',
+              '`hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5, sur les appareils connectés. `hubone restart` relance le navigateur de l’écran local en cas de blocage.',
+              '',
+              'Après `hubone update`, rechargez manuellement une fois les onglets restés sur une ancienne version. Un rechargement complet peut faire perdre les modifications non enregistrées.',
+            );
+            fs.writeFileSync('dist/release-notes.md', `${lines.join('\n')}\n`);
       - name: Create draft release and attach assets
         id: release
         uses: softprops/action-gh-release@v3
@@ -166,16 +227,7 @@ jobs:
           draft: true
           prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
           target_commitish: ${{ github.sha }}
-          body: |
-            **${{ steps.channel.outputs.label }} — HubOne ${{ steps.release_version.outputs.tag }}**
-
-            Issuer OIDC intégré au binaire : `${{ steps.channel.outputs.issuer }}`.
-
-            `hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du [commit de compilation](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}). Les scripts peuvent utiliser `hubone --version --raw`.
-
-            `hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5, sur les appareils connectés. Les onglets actifs vérifient aussi le dernier signal toutes les dix secondes. `hubone restart` relance le navigateur de l’écran local en cas de blocage.
-
-            Après `hubone update`, rechargez manuellement une fois les onglets restés sur une ancienne version. Un rechargement complet peut faire perdre les modifications non enregistrées.
+          body_path: dist/release-notes.md
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256
