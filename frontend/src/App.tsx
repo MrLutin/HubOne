@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { followReloads } from "./liveReload";
 
 type Project = {
@@ -17,6 +17,19 @@ type Dashboard = {
   projects: Project[];
 };
 type SetupInfo = { configured: boolean; admin_url: string };
+type MrlutinMediaStatus = {
+  configured: boolean;
+  connected: boolean;
+  phase: string;
+  issuer: string;
+  account: string | null;
+  user_code: string | null;
+  verification_uri: string | null;
+  verification_uri_complete: string | null;
+  qr_svg: string | null;
+  expires_at: number | null;
+  error: string | null;
+};
 
 type AdminSection = "overview" | "connections" | "wakeworlds";
 
@@ -214,9 +227,140 @@ async function finishSetup() {
 }
 
 function Connections() {
+  const [session, setSession] = useState<string | null>(() => window.sessionStorage.getItem("hubone-admin-session"));
+  const [password, setPassword] = useState("");
+  const [status, setStatus] = useState<MrlutinMediaStatus | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!session) {
+      setStatus(null);
+      return;
+    }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const response = await fetch("/api/integrations/mrlutin-media", {
+          headers: { Authorization: `Bearer ${session}` },
+          cache: "no-store",
+        });
+        if (response.status === 401) {
+          window.sessionStorage.removeItem("hubone-admin-session");
+          if (active) {
+            setSession(null);
+            setError("La session admin a expiré. Reconnecte-toi.");
+          }
+          return;
+        }
+        if (!response.ok) throw new Error("Impossible de charger l’état de la connexion.");
+        const value = await response.json() as MrlutinMediaStatus;
+        if (active) setStatus(value);
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "HubOne est injoignable.");
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [session]);
+
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const result = await response.json() as { token?: string; error?: string };
+      if (!response.ok || !result.token) throw new Error(result.error ?? "Connexion admin refusée.");
+      window.sessionStorage.setItem("hubone-admin-session", result.token);
+      setPassword("");
+      setSession(result.token);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Connexion admin impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const beginDeviceFlow = async () => {
+    if (!session) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/integrations/mrlutin-media/device", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session}` },
+      });
+      const result = await response.json() as MrlutinMediaStatus & { error?: string };
+      if (response.status === 401) {
+        window.sessionStorage.removeItem("hubone-admin-session");
+        setSession(null);
+        throw new Error("La session admin a expiré. Reconnecte-toi.");
+      }
+      if (!response.ok) throw new Error(result.error ?? "Impossible de commencer la connexion.");
+      setStatus(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de commencer la connexion.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!session) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/integrations/mrlutin-media/disconnect", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session}` },
+      });
+      if (!response.ok) throw new Error("Impossible de retirer la connexion.");
+      setStatus(await response.json() as MrlutinMediaStatus);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de retirer la connexion.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    if (session) {
+      await fetch("/api/admin/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session}` },
+      }).catch(() => undefined);
+    }
+    window.sessionStorage.removeItem("hubone-admin-session");
+    setSession(null);
+    setStatus(null);
+  };
+
   return <>
-    <div className="admin-intro"><div><div className="admin-eyebrow">LE CONSEIL <span>/</span> CONNEXIONS</div><h1>Rassembler les alliés.</h1><p>Configure ici les assistants qui pourront prendre part à tes mondes.</p></div><button className="gold-button" disabled>＋ <span>Nouvelle connexion</span></button></div>
-    <div className="empty-panel"><div className="empty-emblem">✦</div><div className="admin-eyebrow">AUCUNE CONNEXION</div><h2>La salle des alliances est encore vide.</h2><p>Les connecteurs pour Hermes, OpenClaw, GPT et Claude seront gérés depuis cette page.</p><span className="prototype-tag">GESTION À RELIER À L’API</span></div>
+    <div className="admin-intro"><div><div className="admin-eyebrow">LE CONSEIL <span>/</span> CONNEXIONS</div><h1>Rassembler les alliés.</h1><p>Relie MrLutin Media à HubOne pour commencer.</p></div></div>
+    <section className="integration-panel">
+      <div className="integration-heading"><span className="provider-symbol">M</span><div><strong>MrLutin Media</strong><small>Connexion de compte avec OAuth Device Flow</small></div>{status?.connected && <span className="integration-connected">COMPTE RELIÉ</span>}</div>
+      {!session ? <form className="admin-login" onSubmit={(event) => void signIn(event)}>
+        <div><span className="admin-eyebrow">ACCÈS ADMIN</span><h2>Confirme ton accès.</h2><p>Le mot de passe local protège les opérations de connexion depuis le réseau.</p></div>
+        <label>Mot de passe admin<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+        <button className="gold-button" disabled={busy || !password}>{busy ? "Connexion…" : "Ouvrir les connexions"}</button>
+      </form> : <>
+        <div className="integration-meta"><span>ISSUER</span><code>{status?.issuer ?? "Chargement…"}</code>{status && <span className="prototype-tag">{status.issuer.includes("laravel.cloud") ? "PREVIEW" : "PRODUCTION"}</span>}</div>
+        {status?.connected ? <div className="integration-result"><span className="integration-check">✓</span><div><strong>Compte relié</strong><p>{status.account ?? "Autorisation accordée"}</p><button className="quiet-button" onClick={() => void disconnect()} disabled={busy}>Déconnecter</button></div></div>
+          : status?.phase === "pending" ? <div className="device-flow-card"><div><span className="admin-eyebrow">AUTORISATION EN ATTENTE</span><h2>Confirme la connexion</h2><p>Scanne le code QR ou ouvre le site MrLutin Media, puis saisis ce code.</p><strong className="device-user-code">{status.user_code}</strong>{status.verification_uri && <a className="gold-button" href={status.verification_uri_complete ?? status.verification_uri} target="_blank" rel="noreferrer">Ouvrir MrLutin Media ↗</a>}</div>{status.qr_svg && <img className="device-qr" src={`data:image/svg+xml,${encodeURIComponent(status.qr_svg)}`} alt="Code QR pour autoriser HubOne" />}</div>
+          : <div className="integration-result"><span className="integration-check">✦</span><div><strong>{status?.phase === "needs_client_id" ? "Client OAuth à configurer" : status?.phase === "expired" ? "Autorisation expirée" : "Prêt à connecter"}</strong><p>{status?.phase === "needs_client_id" ? "Ajoute le client_id public HubOne dans /etc/hubone/hubone.env, puis redémarre hubone.service." : status?.error ?? "HubOne utilisera l’issuer associé à cette version."}</p><button className="gold-button" onClick={() => void beginDeviceFlow()} disabled={busy || !status?.configured}>{busy ? "Préparation…" : "Connecter le compte"}</button></div></div>}
+        {status && <button className="quiet-button integration-logout" onClick={() => void signOut()}>Fermer la session admin</button>}
+      </>}
+      {error && <p className="integration-error" role="alert">{error}</p>}
+    </section>
     <section className="connection-list"><div className="admin-section-title"><div><div className="admin-eyebrow">CONNECTEURS ENVISAGÉS</div><h2>Les portes à ouvrir</h2></div></div><div className="provider-row"><span className="provider-symbol">H</span><div><strong>Hermes</strong><small>Assistant personnel</small></div><span>À CONFIGURER</span></div><div className="provider-row"><span className="provider-symbol">O</span><div><strong>OpenClaw</strong><small>Agent et outils</small></div><span>À CONFIGURER</span></div><div className="provider-row"><span className="provider-symbol">✧</span><div><strong>Autres assistants</strong><small>GPT, Claude Code et connecteurs personnalisés</small></div><span>BIENTÔT</span></div></section>
   </>;
 }

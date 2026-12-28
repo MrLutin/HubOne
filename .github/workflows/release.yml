@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New test release tag, for example v0.0.0-test.11
+        description: Release tag, for example v0.0.0-test.11 or v1.0.0
         required: true
 
 permissions:
@@ -29,15 +29,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
+      - name: Select identity issuer for the release channel
+        id: channel
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if [[ "$VERSION" == *-* ]]; then
+            echo 'issuer=https://id.backend-feature-account-port-uwtdgv.laravel.cloud' >> "$GITHUB_OUTPUT"
+            echo 'prerelease=true' >> "$GITHUB_OUTPUT"
+            echo 'label=BUILD DE TEST' >> "$GITHUB_OUTPUT"
+          else
+            echo 'issuer=https://id.mrlutin.dev' >> "$GITHUB_OUTPUT"
+            echo 'prerelease=false' >> "$GITHUB_OUTPUT"
+            echo 'label=RELEASE DE PRODUCTION' >> "$GITHUB_OUTPUT"
+          fi
       - run: npm ci --prefix frontend
       - run: npm --prefix frontend run build
       - name: Build HubOne with the release version
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          HUBONE_OIDC_ISSUER: ${{ steps.channel.outputs.issuer }}
         run: |
           VERSION="${RELEASE_TAG#v}"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          HUBONE_VERSION="$VERSION" HUBONE_COMMIT="$GITHUB_SHA" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
+          HUBONE_VERSION="$VERSION" HUBONE_OIDC_ISSUER="$HUBONE_OIDC_ISSUER" HUBONE_COMMIT="$GITHUB_SHA" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
       - name: Assemble release archive
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -57,11 +73,11 @@ jobs:
           test "$(dist/hubone/hubone --version --raw)" = "$VERSION"
           dist/hubone/hubone --version | grep -F "Build (${GITHUB_SHA:0:7})"
           printf '%s\n' "$VERSION" > dist/hubone/VERSION
-          cat > dist/hubone/TEST-BUILD.txt <<'EOF'
-          HubOne — BUILD DE TEST
+          printf 'HubOne — %s\n\n' '${{ steps.channel.outputs.label }}' > dist/hubone/BUILD-INFO.txt
+          cat >> dist/hubone/BUILD-INFO.txt <<'EOF'
 
           Ce paquet contient le tableau de bord, son installateur Linux et ce guide.
-          Il sert à vérifier la compatibilité et le fonctionnement de HubOne.
+          Utilise les instructions ci-dessous pour lancer ou installer HubOne.
 
           Démarrage portable (sans installation) :
             ./hubone
@@ -97,12 +113,12 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           overwrite_files: true
           draft: true
-          prerelease: true
+          prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
           target_commitish: ${{ github.sha }}
           body: |
-            **BUILD DE TEST — HubOne ${{ inputs.release_tag || github.ref_name }}**
+            **${{ steps.channel.outputs.label }} — HubOne ${{ inputs.release_tag || github.ref_name }}**
 
-            Ce build est uniquement destiné à être installé et testé afin de vérifier la compatibilité de l'environnement et d'observer le fonctionnement de HubOne.
+            Issuer OIDC intégré au binaire : `${{ steps.channel.outputs.issuer }}`.
 
             `hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du [commit de compilation](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}). Les scripts peuvent utiliser `hubone --version --raw`.
 

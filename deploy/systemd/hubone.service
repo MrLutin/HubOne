@@ -8,6 +8,7 @@ Type=simple
 User=hubone
 Group=hubone
 WorkingDirectory=/opt/hubone
+EnvironmentFile=-/etc/hubone/hubone.env
 Environment=HUBONE_BIND=0.0.0.0:8080
 ExecStart=/opt/hubone/hubone serve
 ExecReload=/bin/kill -USR1 $MAINPID

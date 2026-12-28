@@ -29,12 +29,15 @@ def version_key(tag):
 def candidate(releases, installed):
     # Publication order matters: this repository renumbered its early test builds.
     published = [r for r in releases if not r["draft"] and r.get("published_at")]
+    installed_is_test = "-test." in installed
     for release in sorted(published, key=lambda r: r["published_at"], reverse=True):
         tag = release["tag_name"]
         if tag == installed:
             return None
         assets = {a["name"]: a for a in release["assets"] if a["state"] == "uploaded"}
         if not TAG.fullmatch(tag) or not {ARCHIVE, ARCHIVE + ".sha256"} <= assets.keys():
+            continue
+        if ("-test." in tag) != installed_is_test:
             continue
         if version_key(tag) <= version_key(installed):
             return None
