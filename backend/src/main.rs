@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
         AppendHeaders, IntoResponse, Response,
@@ -9,21 +9,34 @@ use axum::{
     Json, Router,
 };
 use qrcode::{render::svg, QrCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     convert::Infallible,
     env, fs,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Read},
     net::{SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     process::{self, Command},
+    sync::Arc,
+    time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 use tokio_stream::{wrappers::WatchStream, StreamExt};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod mrlutin_media;
+
 fn version() -> &'static str {
     option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn oidc_issuer() -> String {
+    env::var("HUBONE_OIDC_ISSUER")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| option_env!("HUBONE_OIDC_ISSUER").map(str::to_owned))
+        .unwrap_or_else(|| "https://id.backend-feature-account-port-uwtdgv.laravel.cloud".into())
 }
 
 fn version_label(tag: &str, commit: Option<&str>, link: bool) -> String {
@@ -55,6 +68,7 @@ struct Health {
     status: &'static str,
     app: &'static str,
     version: &'static str,
+    identity_issuer: String,
     refresh: u64,
 }
 
@@ -82,10 +96,154 @@ struct SetupInfo {
     admin_url: String,
 }
 
+#[derive(Clone)]
+struct AppState {
+    refresh: watch::Sender<u64>,
+    mrlutin_media: mrlutin_media::MrlutinMedia,
+    admin_auth: AdminAuth,
+}
+
+#[derive(Clone)]
+struct AdminAuth {
+    password: Option<String>,
+    inner: Arc<Mutex<AdminAuthState>>,
+}
+
+struct AdminAuthState {
+    sessions: HashMap<String, Instant>,
+    failed_logins: u8,
+    blocked_until: Option<Instant>,
+}
+
+#[derive(Deserialize)]
+struct AdminLoginRequest {
+    password: String,
+}
+
+#[derive(Serialize)]
+struct AdminLoginResponse {
+    token: String,
+    expires_in: u64,
+}
+
+#[derive(Serialize)]
+struct AdminApiError {
+    error: String,
+}
+
+const ADMIN_SESSION_TTL: Duration = Duration::from_secs(8 * 60 * 60);
+const ADMIN_LOGIN_LOCKOUT: Duration = Duration::from_secs(60);
+
 fn data_dir() -> PathBuf {
     env::var("HUBONE_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/var/lib/hubone"))
+}
+
+impl AdminAuth {
+    fn new() -> Self {
+        let password = env::var("HUBONE_ADMIN_PASSWORD")
+            .ok()
+            .filter(|password| !password.is_empty());
+        Self {
+            password,
+            inner: Arc::new(Mutex::new(AdminAuthState {
+                sessions: HashMap::new(),
+                failed_logins: 0,
+                blocked_until: None,
+            })),
+        }
+    }
+
+    async fn login(&self, password: &str) -> Result<String, (StatusCode, String)> {
+        let expected = self.password.as_deref().ok_or_else(|| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "L’accès admin n’est pas configuré. Ajoute HUBONE_ADMIN_PASSWORD dans /etc/hubone/hubone.env, puis redémarre hubone.service.".to_owned(),
+            )
+        })?;
+        if password.len() > 512 {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "Mot de passe admin incorrect.".into(),
+            ));
+        }
+        let now = Instant::now();
+        let mut inner = self.inner.lock().await;
+        if inner.blocked_until.is_some_and(|until| until > now) {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Trop de tentatives. Réessaie dans une minute.".into(),
+            ));
+        }
+        if !constant_time_equal(expected.as_bytes(), password.as_bytes()) {
+            inner.failed_logins = inner.failed_logins.saturating_add(1);
+            if inner.failed_logins >= 8 {
+                inner.blocked_until = Some(now + ADMIN_LOGIN_LOCKOUT);
+                inner.failed_logins = 0;
+            }
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "Mot de passe admin incorrect.".into(),
+            ));
+        }
+
+        inner.failed_logins = 0;
+        inner.blocked_until = None;
+        let token = random_session_token().map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Impossible de créer la session admin : {error}"),
+            )
+        })?;
+        inner
+            .sessions
+            .insert(token.clone(), now + ADMIN_SESSION_TTL);
+        Ok(token)
+    }
+
+    async fn authorized(&self, headers: &HeaderMap) -> bool {
+        let Some(token) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+        else {
+            return false;
+        };
+        let now = Instant::now();
+        let mut inner = self.inner.lock().await;
+        inner.sessions.retain(|_, expires_at| *expires_at > now);
+        inner
+            .sessions
+            .get(token)
+            .is_some_and(|expires_at| *expires_at > now)
+    }
+
+    async fn logout(&self, headers: &HeaderMap) {
+        if let Some(token) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+        {
+            self.inner.lock().await.sessions.remove(token);
+        }
+    }
+}
+
+fn constant_time_equal(expected: &[u8], provided: &[u8]) -> bool {
+    let mut difference = expected.len() ^ provided.len();
+    for index in 0..expected.len().max(provided.len()) {
+        difference |= usize::from(
+            expected.get(index).copied().unwrap_or(0) ^ provided.get(index).copied().unwrap_or(0),
+        );
+    }
+    difference == 0
+}
+
+fn random_session_token() -> io::Result<String> {
+    let mut bytes = [0_u8; 32];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn admin_url() -> String {
@@ -125,12 +283,13 @@ async fn complete_setup() -> Result<Json<SetupInfo>, (StatusCode, String)> {
     Ok(setup_info().await)
 }
 
-async fn health(State(refresh): State<watch::Sender<u64>>) -> Json<Health> {
-    let sequence = *refresh.borrow();
+async fn health(State(state): State<AppState>) -> Json<Health> {
+    let sequence = *state.refresh.borrow();
     Json(Health {
         status: "ok",
         app: "HubOne",
         version: version(),
+        identity_issuer: oidc_issuer(),
         refresh: sequence,
     })
 }
@@ -178,8 +337,8 @@ async fn dashboard() -> Json<Dashboard> {
 }
 
 // The HTTP side only subscribes. Only the local service manager requests a refresh.
-async fn kiosk_events(State(refresh): State<watch::Sender<u64>>) -> impl IntoResponse {
-    let events = WatchStream::new(refresh.subscribe()).map(|sequence| {
+async fn kiosk_events(State(state): State<AppState>) -> impl IntoResponse {
+    let events = WatchStream::new(state.refresh.subscribe()).map(|sequence| {
         let message = format!("{}/{sequence}", version());
         Ok::<_, Infallible>(Event::default().data(message))
     });
@@ -187,6 +346,124 @@ async fn kiosk_events(State(refresh): State<watch::Sender<u64>>) -> impl IntoRes
         [("x-accel-buffering", "no")],
         Sse::new(events).keep_alive(KeepAlive::default()),
     )
+}
+
+async fn admin_login(
+    State(state): State<AppState>,
+    Json(request): Json<AdminLoginRequest>,
+) -> Result<Json<AdminLoginResponse>, (StatusCode, Json<AdminApiError>)> {
+    state
+        .admin_auth
+        .login(&request.password)
+        .await
+        .map(|token| {
+            Json(AdminLoginResponse {
+                token,
+                expires_in: ADMIN_SESSION_TTL.as_secs(),
+            })
+        })
+        .map_err(|(status, error)| (status, Json(AdminApiError { error })))
+}
+
+async fn admin_logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    state.admin_auth.logout(&headers).await;
+    StatusCode::NO_CONTENT
+}
+
+async fn mrlutin_media_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<mrlutin_media::Status>, (StatusCode, Json<AdminApiError>)> {
+    if !state.admin_auth.authorized(&headers).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(AdminApiError {
+                error: "Connecte-toi à l’administration HubOne pour gérer les connexions.".into(),
+            }),
+        ));
+    }
+    Ok(Json(state.mrlutin_media.status().await))
+}
+
+async fn mrlutin_media_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<mrlutin_media::Status>, (StatusCode, Json<AdminApiError>)> {
+    if !state.admin_auth.authorized(&headers).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(AdminApiError {
+                error: "Connecte-toi à l’administration HubOne pour gérer les connexions.".into(),
+            }),
+        ));
+    }
+    state
+        .mrlutin_media
+        .start()
+        .await
+        .map(Json)
+        .map_err(|error| {
+            (
+                error.status,
+                Json(AdminApiError {
+                    error: error.message,
+                }),
+            )
+        })
+}
+
+async fn mrlutin_media_disconnect(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<mrlutin_media::Status>, (StatusCode, Json<AdminApiError>)> {
+    if !state.admin_auth.authorized(&headers).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(AdminApiError {
+                error: "Connecte-toi à l’administration HubOne pour gérer les connexions.".into(),
+            }),
+        ));
+    }
+    state
+        .mrlutin_media
+        .disconnect()
+        .await
+        .map(Json)
+        .map_err(|error| {
+            (
+                error.status,
+                Json(AdminApiError {
+                    error: error.message,
+                }),
+            )
+        })
+}
+
+async fn mrlutin_media_qr(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<AdminApiError>)> {
+    if !state.admin_auth.authorized(&headers).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(AdminApiError {
+                error: "Connecte-toi à l’administration HubOne pour gérer les connexions.".into(),
+            }),
+        ));
+    }
+    let svg = state.mrlutin_media.qr_svg().await.map_err(|error| {
+        (
+            error.status,
+            Json(AdminApiError {
+                error: error.message,
+            }),
+        )
+    })?;
+    Ok((
+        AppendHeaders([(header::CONTENT_TYPE, "image/svg+xml")]),
+        svg,
+    )
+        .into_response())
 }
 
 #[cfg(unix)]
@@ -265,17 +542,37 @@ async fn serve() {
     let frontend = env::var("HUBONE_FRONTEND_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
     let index = format!("{frontend}/index.html");
     let (refresh, _) = watch::channel(0_u64);
+    let state = AppState {
+        refresh,
+        mrlutin_media: mrlutin_media::MrlutinMedia::new(),
+        admin_auth: AdminAuth::new(),
+    };
     #[cfg(unix)]
-    listen_for_reload(refresh.clone());
+    listen_for_reload(state.refresh.clone());
 
     let app = Router::new()
         .route("/api/kiosk/events", get(kiosk_events))
         .route("/api/health", get(health))
-        .with_state(refresh)
         .route("/api/dashboard", get(dashboard))
         .route("/api/setup", get(setup_info))
         .route("/api/setup/qr.svg", get(setup_qr))
         .route("/api/setup/complete", post(complete_setup))
+        .route("/api/admin/login", post(admin_login))
+        .route("/api/admin/logout", post(admin_logout))
+        .route("/api/integrations/mrlutin-media", get(mrlutin_media_status))
+        .route(
+            "/api/integrations/mrlutin-media/device",
+            post(mrlutin_media_start),
+        )
+        .route(
+            "/api/integrations/mrlutin-media/device/qr.svg",
+            get(mrlutin_media_qr),
+        )
+        .route(
+            "/api/integrations/mrlutin-media/disconnect",
+            post(mrlutin_media_disconnect),
+        )
+        .with_state(state)
         .route_service("/", ServeFile::new(&index))
         .route_service("/index.html", ServeFile::new(&index))
         .route_service("/kiosk", ServeFile::new(&index))

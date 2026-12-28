@@ -29,7 +29,15 @@ def version_key(tag):
 def candidate(releases, installed):
     # Publication order matters: this repository renumbered its early test builds.
     published = [r for r in releases if not r["draft"] and r.get("published_at")]
-    for release in sorted(published, key=lambda r: r["published_at"], reverse=True):
+    installed_is_test = "-test." in installed
+    channel_releases = [
+        release
+        for release in published
+        if ("-test." in release["tag_name"]) == installed_is_test
+    ]
+    if not channel_releases:
+        return None
+    for release in sorted(channel_releases, key=lambda r: r["published_at"], reverse=True):
         tag = release["tag_name"]
         if tag == installed:
             return None

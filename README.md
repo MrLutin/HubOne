@@ -52,7 +52,21 @@ hubone --version  # Show the installed version and short Git commit
 
 `update`, `reload` and `restart` use sudo. If an existing `hubone-kiosk.service` points to `/kiosk`, the installer changes it to `/` and restarts the local display once. The package does not install a browser.
 
-The daily systemd check includes published test builds. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page and restores the previous release if startup fails. The first upgrade from a build without live refresh restarts the display once.
+The daily systemd check follows the installed release channel: test builds update from test builds, and stable builds update from stable releases. New packages are downloaded over HTTPS and checked against their SHA-256 checksum before installation. The installer checks the API and kiosk page and restores the previous release if startup fails. The first upgrade from a build without live refresh restarts the display once.
+
+The OIDC issuer is selected when GitHub Actions builds the release. Pre-release tags (for example `v0.0.0-test.11`) use the MrLutin Media preview at `https://id.backend-feature-account-port-uwtdgv.laravel.cloud`; stable tags (for example `v1.0.0`) use `https://id.mrlutin.dev`. Check the embedded issuer at `http://127.0.0.1:8080/api/health` in the `identity_issuer` field. A local build defaults to the preview issuer; set `HUBONE_OIDC_ISSUER` at compile time to override it.
+
+The admin connection screen requires a local password. Generate and configure one on Ubuntu after installing HubOne:
+
+```sh
+sudo install -d -o root -g hubone -m 0750 /etc/hubone
+printf 'HUBONE_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" | sudo tee /etc/hubone/hubone.env >/dev/null
+sudo chown root:hubone /etc/hubone/hubone.env
+sudo chmod 0640 /etc/hubone/hubone.env
+sudo systemctl restart hubone.service
+```
+
+Once the public OAuth client is registered, add its `client_id` to the same file as `HUBONE_MRLUTIN_CLIENT_ID=...` and restart the service. The `client_id` is public; no client secret is stored in HubOne. The admin password protects connection, polling status, QR display and disconnect operations. OAuth tokens stay in `/var/lib/hubone` with owner-only file permissions.
 
 Run `hubone reload` on the server to reload each open kiosk and admin page at its current URL. This is a full browser refresh, so save edits first. The browser process stays open. After upgrading from an older release, refresh any tab that still has the previous code once by hand.
 
