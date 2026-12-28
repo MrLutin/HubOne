@@ -163,7 +163,10 @@ impl AdminAuth {
             )
         })?;
         if password.len() > 512 {
-            return Err((StatusCode::UNAUTHORIZED, "Mot de passe admin incorrect.".into()));
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "Mot de passe admin incorrect.".into(),
+            ));
         }
         let now = Instant::now();
         let mut inner = self.inner.lock().await;
@@ -179,7 +182,10 @@ impl AdminAuth {
                 inner.blocked_until = Some(now + ADMIN_LOGIN_LOCKOUT);
                 inner.failed_logins = 0;
             }
-            return Err((StatusCode::UNAUTHORIZED, "Mot de passe admin incorrect.".into()));
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "Mot de passe admin incorrect.".into(),
+            ));
         }
 
         inner.failed_logins = 0;
@@ -190,7 +196,9 @@ impl AdminAuth {
                 format!("Impossible de créer la session admin : {error}"),
             )
         })?;
-        inner.sessions.insert(token.clone(), now + ADMIN_SESSION_TTL);
+        inner
+            .sessions
+            .insert(token.clone(), now + ADMIN_SESSION_TTL);
         Ok(token)
     }
 
@@ -226,8 +234,7 @@ fn constant_time_equal(expected: &[u8], provided: &[u8]) -> bool {
     let mut difference = expected.len() ^ provided.len();
     for index in 0..expected.len().max(provided.len()) {
         difference |= usize::from(
-            expected.get(index).copied().unwrap_or(0)
-                ^ provided.get(index).copied().unwrap_or(0),
+            expected.get(index).copied().unwrap_or(0) ^ provided.get(index).copied().unwrap_or(0),
         );
     }
     difference == 0
@@ -452,7 +459,11 @@ async fn mrlutin_media_qr(
             }),
         )
     })?;
-    Ok((AppendHeaders([(header::CONTENT_TYPE, "image/svg+xml")]), svg).into_response())
+    Ok((
+        AppendHeaders([(header::CONTENT_TYPE, "image/svg+xml")]),
+        svg,
+    )
+        .into_response())
 }
 
 #[cfg(unix)]
@@ -549,7 +560,10 @@ async fn serve() {
         .route("/api/admin/login", post(admin_login))
         .route("/api/admin/logout", post(admin_logout))
         .route("/api/integrations/mrlutin-media", get(mrlutin_media_status))
-        .route("/api/integrations/mrlutin-media/device", post(mrlutin_media_start))
+        .route(
+            "/api/integrations/mrlutin-media/device",
+            post(mrlutin_media_start),
+        )
         .route(
             "/api/integrations/mrlutin-media/device/qr.svg",
             get(mrlutin_media_qr),

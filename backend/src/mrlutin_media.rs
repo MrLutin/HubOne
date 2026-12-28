@@ -140,7 +140,11 @@ impl MrlutinMedia {
             None => Status {
                 configured,
                 connected: false,
-                phase: if configured { "disconnected" } else { "needs_client_id" },
+                phase: if configured {
+                    "disconnected"
+                } else {
+                    "needs_client_id"
+                },
                 issuer: issuer.clone(),
                 account: None,
                 user_code: None,
@@ -176,9 +180,8 @@ impl MrlutinMedia {
         {
             inner.status.connected = false;
             inner.status.phase = "expired";
-            inner.status.error = Some(
-                "La session MrLutin Media a expiré. Reconnecte le compte.".into(),
-            );
+            inner.status.error =
+                Some("La session MrLutin Media a expiré. Reconnecte le compte.".into());
         }
         let mut status = inner.status.clone();
         if status.phase == "pending" {
@@ -196,7 +199,10 @@ impl MrlutinMedia {
         let pending = {
             let inner = self.inner.lock().await;
             inner.status.phase == "pending"
-                && inner.status.expires_at.is_some_and(|expires| expires > now_epoch())
+                && inner
+                    .status
+                    .expires_at
+                    .is_some_and(|expires| expires > now_epoch())
         };
         if pending {
             return Ok(self.status().await);
@@ -299,7 +305,11 @@ impl MrlutinMedia {
         inner.status = Status {
             configured: self.client_id.is_some(),
             connected: false,
-            phase: if self.client_id.is_some() { "disconnected" } else { "needs_client_id" },
+            phase: if self.client_id.is_some() {
+                "disconnected"
+            } else {
+                "needs_client_id"
+            },
             issuer: self.issuer.clone(),
             account: None,
             user_code: None,
@@ -516,8 +526,7 @@ fn saved_path() -> PathBuf {
 
 fn load_saved(issuer: &str) -> Option<SavedConnection> {
     let connection: SavedConnection = serde_json::from_slice(&fs::read(saved_path()).ok()?).ok()?;
-    (connection.issuer.trim_end_matches('/') == issuer.trim_end_matches('/'))
-        .then_some(connection)
+    (connection.issuer.trim_end_matches('/') == issuer.trim_end_matches('/')).then_some(connection)
 }
 
 fn save_connection(connection: &SavedConnection) -> std::io::Result<()> {
