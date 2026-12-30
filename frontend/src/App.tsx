@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { followReloads } from "./liveReload";
 
 type Project = {
@@ -104,6 +104,7 @@ function Rune() {
 function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dashboard: Dashboard | null; apiOnline: boolean; setupInfo: SetupInfo | null }) {
   const time = new Intl.DateTimeFormat("fr-CA", { hour: "2-digit", minute: "2-digit" }).format(now);
   const date = new Intl.DateTimeFormat("fr-CA", { weekday: "long", month: "long", day: "numeric" }).format(now);
+  const localCameraOrigin = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 
   if (setupInfo && !setupInfo.configured) return <SetupKioskScreen now={now} info={setupInfo} />;
   return (
@@ -154,8 +155,88 @@ function KioskScreen({ now, dashboard, apiOnline, setupInfo }: { now: Date; dash
         </aside>
       </div>
 
+      <CameraPreview enabled={localCameraOrigin} />
       <footer className="kiosk-footer"><span><i className={apiOnline ? "good-dot" : "bad-dot"} /> HUBONE · VEILLE LOCALE</span><span>UN FOYER POUR TES MONDES</span><a href="/admin">ACCÈS AU CONSEIL ↗</a></footer>
     </main>
+  );
+}
+
+type CameraState = "starting" | "live" | "blocked" | "unavailable";
+
+function CameraPreview({ enabled }: { enabled: boolean }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [state, setState] = useState<CameraState>("starting");
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    let active = true;
+    let stream: MediaStream | null = null;
+    const startCamera = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setState("unavailable");
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            width: { ideal: 320 },
+            height: { ideal: 180 },
+            frameRate: { ideal: 8, max: 10 },
+          },
+        });
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        const video = videoRef.current;
+        if (!video) {
+          stream.getTracks().forEach((track) => track.stop());
+          setState("unavailable");
+          return;
+        }
+        video.srcObject = stream;
+        await video.play();
+        if (active) setState("live");
+      } catch (error) {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (videoRef.current) videoRef.current.srcObject = null;
+        const name = error instanceof DOMException ? error.name : "";
+        if (active) setState(name === "NotAllowedError" || name === "SecurityError" ? "blocked" : "unavailable");
+      }
+    };
+
+    void startCamera();
+    return () => {
+      active = false;
+      stream?.getTracks().forEach((track) => track.stop());
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+  }, [enabled]);
+
+  if (!enabled) return null;
+
+  const label = {
+    starting: "ACTIVATION…",
+    live: "CAMÉRA ACTIVE",
+    blocked: "AUTORISATION REQUISE",
+    unavailable: "CAMÉRA INDISPONIBLE",
+  }[state];
+
+  return (
+    <section className="camera-card" aria-label="Aperçu de la caméra locale">
+      <div className="camera-heading"><span>VEILLE VISUELLE</span><strong className={`camera-state ${state}`}><i />{label}</strong></div>
+      <div className="camera-frame">
+        <video className={state === "live" ? "visible" : "hidden"} ref={videoRef} autoPlay muted playsInline aria-label="Aperçu vidéo de la caméra locale" />
+        {state !== "live" && (
+          <div className="camera-placeholder"><span>◉</span><small>{state === "blocked" ? "Autorise la caméra dans Chromium" : state === "starting" ? "Connexion au regard…" : "Aucun flux vidéo détecté"}</small></div>
+        )}
+      </div>
+      <small className="camera-footnote">APERÇU LOCAL · AUCUN ENREGISTREMENT</small>
+    </section>
   );
 }
 

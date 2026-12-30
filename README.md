@@ -74,6 +74,8 @@ Both pages listen to the read-only stream at `/api/kiosk/events`. A change to th
 
 The kiosk is responsive and includes a web app manifest and icons for browser installation. On iPad, open HubOne in Safari and use Share → Add to Home Screen. On desktop, browsers that support app installation can offer an install action when the site is served from a secure origin. The current LAN address uses HTTP, so desktop app installation may require HTTPS. The app needs the HubOne server on the local network and does not cache an offline copy.
 
+When the kiosk is opened locally at `http://127.0.0.1:8080/`, it can show a small, low-resolution camera preview. Chromium must be allowed to use the camera the first time. The preview stays inside that local browser tab: HubOne does not record it or send it to other devices. Opening HubOne from a LAN address does not request that device's camera. This preview does not perform face recognition.
+
 `/kiosk?motion=off` remains available for a still display. The dashboard includes local copies of Cinzel, Manrope and DM Mono with their font licenses.
 
 Inspect the schedule with `systemctl list-timers hubone-update.timer`. To switch to manual updates, run `sudo systemctl disable --now hubone-update.timer`.
