@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -64,8 +64,8 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
     };
 
     let issuer = Issuer::new(root_params(), root_key);
-    let mut server_params = CertificateParams::new(vec![hostname.to_owned()])
-        .map_err(certificate_error)?;
+    let mut server_params =
+        CertificateParams::new(vec![hostname.to_owned()]).map_err(certificate_error)?;
     server_params.is_ca = IsCa::ExplicitNoCa;
     server_params
         .distinguished_name
@@ -117,10 +117,17 @@ fn certificate_error(error: impl std::fmt::Display) -> io::Error {
 }
 
 fn write_atomic(path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "certificate path has no file name"))?;
-    let temporary = path.with_file_name(format!(".{}.{}.tmp", file_name.to_string_lossy(), process::id()));
+    let file_name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "certificate path has no file name",
+        )
+    })?;
+    let temporary = path.with_file_name(format!(
+        ".{}.{}.tmp",
+        file_name.to_string_lossy(),
+        process::id()
+    ));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

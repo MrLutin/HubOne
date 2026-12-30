@@ -27,7 +27,9 @@ pub fn start(hostname: String, port: u16) -> Result<(), String> {
                                 eprintln!("HubOne mDNS annonce https://{hostname} sur {ip}:{port}");
                                 announced_ip = Some(ip);
                             }
-                            Err(error) => eprintln!("Impossible d’annoncer HubOne en mDNS : {error}"),
+                            Err(error) => {
+                                eprintln!("Impossible d’annoncer HubOne en mDNS : {error}")
+                            }
                         },
                         Err(error) => eprintln!("Configuration mDNS HubOne invalide : {error}"),
                     }
@@ -35,8 +37,12 @@ pub fn start(hostname: String, port: u16) -> Result<(), String> {
                 Ok(_) => {}
                 Err(error) => {
                     if announced_ip.take().is_some() {
-                        if let Err(unregister_error) = daemon.unregister("HubOne._https._tcp.local.") {
-                            eprintln!("Impossible de retirer l’annonce mDNS HubOne : {unregister_error}");
+                        if let Err(unregister_error) =
+                            daemon.unregister("HubOne._https._tcp.local.")
+                        {
+                            eprintln!(
+                                "Impossible de retirer l’annonce mDNS HubOne : {unregister_error}"
+                            );
                         }
                         eprintln!("HubOne mDNS attend une adresse LAN : {error}");
                     }
@@ -56,12 +62,16 @@ pub fn validate_hostname(hostname: &str) -> Result<(), String> {
         || labels.iter().any(|label| {
             label.is_empty()
                 || label.len() > 63
-                || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                 || label.starts_with('-')
                 || label.ends_with('-')
         })
     {
-        return Err("HUBONE_HOSTNAME doit être un nom mDNS valide, par exemple hubone.local.".into());
+        return Err(
+            "HUBONE_HOSTNAME doit être un nom mDNS valide, par exemple hubone.local.".into(),
+        );
     }
     Ok(())
 }
