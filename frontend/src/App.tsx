@@ -16,7 +16,7 @@ type Dashboard = {
   focus_hours: number;
   projects: Project[];
 };
-type SetupInfo = { configured: boolean; admin_url: string };
+type SetupInfo = { configured: boolean; admin_url: string; root_ca_url: string | null };
 type MrlutinMediaStatus = {
   configured: boolean;
   connected: boolean;
@@ -242,7 +242,7 @@ function CameraPreview({ enabled }: { enabled: boolean }) {
 
 function SetupKioskScreen({ now, info }: { now: Date; info: SetupInfo }) {
   const time = new Intl.DateTimeFormat("fr-CA", { hour: "2-digit", minute: "2-digit" }).format(now);
-  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span><Rune /></span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div><div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
+  return <main className="kiosk-screen setup-kiosk"><div className="kiosk-grain" /><header className="kiosk-header"><a className="kiosk-brand" href="/"><span className="brand-sigil">H</span><span>HUB<span className="gold">ONE</span></span></a><div className="kiosk-date"><span>LE SANCTUAIRE S’ÉVEILLE</span><strong>{time}</strong></div></header><section className="setup-kiosk-content"><div className="setup-kiosk-emblem"><div className="setup-kiosk-orbit"/><span><Rune /></span></div><div className="presence-caption">PREMIÈRE VEILLE</div><h1>Quelques réglages<br/>restent à accomplir.</h1><p>Ouvre le conseil depuis ton téléphone ou ton ordinateur pour préparer les connexions et les WakeWorlds de Morwintar.</p><a className="setup-url" href={info.admin_url}><span>CONSEIL D’ADMINISTRATION</span><strong>{info.admin_url}</strong><small>Ouvre cette adresse sur un appareil du même réseau</small></a><div className="setup-qr"><img src="/api/setup/qr.svg" alt={`Code QR pour ouvrir ${info.admin_url}`} /><span>SCANNER POUR OUVRIR LE CONSEIL</span></div>{info.root_ca_url && <a className="setup-certificate" href={info.root_ca_url} download>↓ Télécharger le certificat local pour approuver HTTPS</a>}<div className="setup-kiosk-foot"><i/> Morwintar attend au seuil.</div></section><footer className="kiosk-footer"><span><i className="good-dot"/> HUBONE · VEILLE LOCALE</span><span>CONFIGURATION INITIALE REQUISE</span><a href={info.admin_url}>OUVRIR LE CONSEIL ↗</a></footer></main>;
 }
 
 function AdminScreen({

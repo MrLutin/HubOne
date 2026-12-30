@@ -9,6 +9,7 @@ use axum::{
     Json, Router,
 };
 use qrcode::{render::svg, QrCode};
+use axum_server::tls_rustls::RustlsConfig;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -26,6 +27,8 @@ use tokio_stream::{wrappers::WatchStream, StreamExt};
 use tower_http::services::{ServeDir, ServeFile};
 
 mod mrlutin_media;
+mod local_tls;
+mod mdns;
 
 fn version() -> &'static str {
     option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -94,6 +97,7 @@ struct Project {
 struct SetupInfo {
     configured: bool,
     admin_url: String,
+    root_ca_url: Option<String>,
 }
 
 #[derive(Clone)]
@@ -101,6 +105,7 @@ struct AppState {
     refresh: watch::Sender<u64>,
     mrlutin_media: mrlutin_media::MrlutinMedia,
     admin_auth: AdminAuth,
+    root_ca_certificate_der: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -247,6 +252,18 @@ fn random_session_token() -> io::Result<String> {
 }
 
 fn admin_url() -> String {
+    if let Some(public_url) = env::var("HUBONE_PUBLIC_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        return format!("{}/admin", public_url.trim_end_matches('/'));
+    }
+
+    if env_flag("HUBONE_TLS_ENABLED") {
+        let hostname = env::var("HUBONE_HOSTNAME").unwrap_or_else(|_| "hubone.local".into());
+        return format!("https://{hostname}/admin");
+    }
+
     let lan_ip = UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| {
             socket.connect("192.0.2.1:80")?;
@@ -261,7 +278,37 @@ async fn setup_info() -> Json<SetupInfo> {
     Json(SetupInfo {
         configured: data_dir().join("setup-complete").is_file(),
         admin_url: admin_url(),
+        root_ca_url: env_flag("HUBONE_TLS_ENABLED")
+            .then(|| format!("{}/api/setup/root-ca.cer", admin_url().trim_end_matches("/admin"))),
     })
+}
+
+async fn setup_root_ca(
+    State(state): State<AppState>,
+) -> Result<Response, (StatusCode, String)> {
+    let path = state.root_ca_certificate_der.ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "Le certificat local n’est pas configuré.".to_owned(),
+        )
+    })?;
+    let certificate = fs::read(path).map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Impossible de lire le certificat public HubOne : {error}"),
+        )
+    })?;
+    Ok((
+        AppendHeaders([
+            (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=hubone-local-root-ca.cer",
+            ),
+        ]),
+        certificate,
+    )
+        .into_response())
 }
 
 async fn setup_qr() -> Response {
@@ -538,6 +585,23 @@ async fn serve() {
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()
         .expect("HUBONE_BIND must be a valid socket address");
+    let tls_enabled = env_flag("HUBONE_TLS_ENABLED");
+    let mdns_enabled = env_flag("HUBONE_MDNS_ENABLED");
+    let hostname = env::var("HUBONE_HOSTNAME").unwrap_or_else(|_| "hubone.local".into());
+    if mdns_enabled && !tls_enabled {
+        panic!("HUBONE_MDNS_ENABLED requires HUBONE_TLS_ENABLED=true");
+    }
+    if mdns_enabled {
+        mdns::validate_hostname(&hostname).expect("HUBONE_HOSTNAME must be a valid .local name");
+    }
+    if mdns_enabled && address.port() != 443 {
+        panic!("mDNS HubOne requires HTTPS on port 443 so https://hubone.local works without a port suffix");
+    }
+
+    let identity = tls_enabled.then(|| {
+        local_tls::ensure_identity(&data_dir(), &hostname)
+            .expect("could not create or load HubOne's local TLS identity")
+    });
 
     let frontend = env::var("HUBONE_FRONTEND_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
     let index = format!("{frontend}/index.html");
@@ -546,6 +610,9 @@ async fn serve() {
         refresh,
         mrlutin_media: mrlutin_media::MrlutinMedia::new(),
         admin_auth: AdminAuth::new(),
+        root_ca_certificate_der: identity
+            .as_ref()
+            .map(|identity| identity.root_certificate_der.clone()),
     };
     #[cfg(unix)]
     listen_for_reload(state.refresh.clone());
@@ -556,6 +623,7 @@ async fn serve() {
         .route("/api/dashboard", get(dashboard))
         .route("/api/setup", get(setup_info))
         .route("/api/setup/qr.svg", get(setup_qr))
+        .route("/api/setup/root-ca.cer", get(setup_root_ca))
         .route("/api/setup/complete", post(complete_setup))
         .route("/api/admin/login", post(admin_login))
         .route("/api/admin/logout", post(admin_logout))
@@ -582,13 +650,59 @@ async fn serve() {
         .layer(axum::middleware::map_response(no_store))
         .fallback_service(ServeDir::new(frontend));
 
-    let listener = tokio::net::TcpListener::bind(address)
-        .await
-        .expect("failed to bind HubOne HTTP listener");
-    println!("HubOne listening on http://{address}");
-    axum::serve(listener, app)
-        .await
-        .expect("HubOne HTTP server stopped unexpectedly");
+    if let Some(identity) = identity {
+        let config = RustlsConfig::from_pem_file(&identity.certificate, &identity.private_key)
+            .await
+            .expect("could not load HubOne's local TLS identity");
+
+        let local_http_bind = env::var("HUBONE_LOCAL_HTTP_BIND")
+            .unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+        if !local_http_bind.eq_ignore_ascii_case("off") {
+            let local_address: SocketAddr = local_http_bind
+                .parse()
+                .expect("HUBONE_LOCAL_HTTP_BIND must be a socket address or 'off'");
+            let local_listener = tokio::net::TcpListener::bind(local_address)
+                .await
+                .expect("failed to bind HubOne local HTTP listener");
+            println!("HubOne local HTTP listener on http://{local_address}");
+            let local_app = app.clone();
+            tokio::spawn(async move {
+                if let Err(error) = axum::serve(local_listener, local_app).await {
+                    eprintln!("HubOne local HTTP listener stopped: {error}");
+                }
+            });
+        }
+
+        let listener = std::net::TcpListener::bind(address)
+            .expect("failed to bind HubOne HTTPS listener");
+        listener
+            .set_nonblocking(true)
+            .expect("could not configure HubOne HTTPS listener");
+        let server = axum_server::from_tcp_rustls(listener, config)
+            .expect("could not initialize HubOne HTTPS listener");
+        if mdns_enabled {
+            mdns::start(hostname, address.port()).expect("could not start HubOne mDNS announcement");
+        }
+        println!("HubOne listening on https://{address}");
+        server
+            .serve(app.into_make_service())
+            .await
+            .expect("HubOne HTTPS server stopped unexpectedly");
+    } else {
+        let listener = tokio::net::TcpListener::bind(address)
+            .await
+            .expect("failed to bind HubOne HTTP listener");
+        println!("HubOne listening on http://{address}");
+        axum::serve(listener, app)
+            .await
+            .expect("HubOne HTTP server stopped unexpectedly");
+    }
+}
+
+fn env_flag(name: &str) -> bool {
+    env::var(name)
+        .map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

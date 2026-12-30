@@ -12,6 +12,43 @@ HubOne is currently a prototype. It has a Morwintar-themed full-screen kiosk at 
 - `deploy/install.sh` installs a packaged release as a systemd service.
 - `.github/workflows/` contains CI and release workflows.
 
+## GitHub build flow
+
+Pull requests targeting `main` or `dev` run the `CI` workflow. In GitHub, create rules for both branches that require a pull request and require the `Frontend checks` and `Backend checks` status checks to pass. This is the setting that blocks merges while CI is red; the workflow alone cannot block a merge. Disable force pushes if rebases must also go through a reviewed PR.
+
+After a successful CI run caused by a push to `main` or `dev`, `release.yml` builds the Linux binary and `docker.yml` builds the multi-platform Docker image. A push to `main` creates the next test release and publishes the `main` image tag. A push to `dev` uploads a 30-day binary artifact and publishes the `dev` image tag. Both workflows run after the same CI succeeds; neither builds on a PR or another branch.
+
+Images are published to `ghcr.io/mrlutin/hubone` for `linux/amd64` and `linux/arm64`. Each build also gets a version and commit tag. The first GHCR package may need its visibility changed to **Public** in the package settings before users can pull it anonymously.
+
+## Docker installation
+
+The Docker deployment currently packages the HubOne server and web UI. ScribeCrate, Piper and databases will be added as their service contracts are integrated.
+
+On a Linux host with Docker Engine and the Compose plugin:
+
+```sh
+cp .env.example .env
+./deploy/install-docker.sh
+```
+
+The installer generates a 256-bit admin password on first run, saves it in the mode-600 `.env` file and prints it once. It then pulls the latest `main` image and starts the service. To use development builds, set `HUBONE_VERSION=dev` in `.env`. Run the installer again to pull and apply the latest image for that channel. HubOne data and its local certificate authority stay in the `hubone_data` Docker volume.
+
+The container uses the host network so the HubOne server can announce `hubone.local` with mDNS. HTTPS serves the kiosk at `/` and administration at `/admin` on port 443. HTTP is bound only to `127.0.0.1:18080` for local health checks. The first browser visit uses HubOne’s local certificate authority; devices must install and trust that CA before browsers treat HTTPS as trusted. The kiosk setup screen links to the public CA certificate.
+
+## Native HTTPS and mDNS
+
+The Linux binary and systemd installer remain available in every main release. The installer creates `/etc/hubone/hubone.env` with a random admin password if one is not present. To enable the same HTTPS and mDNS mode natively, add these values to that file:
+
+```ini
+HUBONE_BIND=0.0.0.0:443
+HUBONE_TLS_ENABLED=true
+HUBONE_MDNS_ENABLED=true
+HUBONE_HOSTNAME=hubone.local
+HUBONE_PUBLIC_URL=https://hubone.local
+```
+
+Then restart `hubone.service`. The existing local kiosk URL remains available over loopback HTTP on `127.0.0.1:8080`; other devices use `https://hubone.local`.
+
 ## Try the Linux test release
 
 Download `hubone-linux-x86_64.tar.gz` from the [latest release](https://github.com/MrLutin/HubOne/releases), then extract and enter the package:
