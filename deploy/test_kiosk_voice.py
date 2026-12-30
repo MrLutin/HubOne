@@ -154,6 +154,7 @@ with tempfile.TemporaryDirectory(prefix='hubone-kiosk-voice-') as directory:
         assert request('/api/kiosk/voice', raw=audio, mime='audio/wav', token=token)[0] == 403
         assert not calls, 'Pending device reached services'
         assert request('/api/admin/kiosks')[0] == 401
+        assert request('/api/integrations/mrlutin-media/diagnostics')[0] == 401
         assert request(f"/api/admin/kiosks/{device['id']}/approve", {})[0] == 401
         _, session = request('/api/admin/login', {'password': password})
         admin = session['token']

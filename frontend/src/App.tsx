@@ -309,6 +309,42 @@ async function finishSetup() {
   window.location.reload();
 }
 
+function AccountDiagnostics({ session, connected }: { session: string; connected: boolean }) {
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const refresh = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/integrations/mrlutin-media/diagnostics", {
+        headers: { Authorization: `Bearer ${session}` }, cache: "no-store",
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error ?? "Diagnostic indisponible.");
+      setData(value);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Diagnostic indisponible.");
+    } finally { setBusy(false); }
+  }, [session]);
+  useEffect(() => { setData(null); void refresh(); }, [refresh, connected]);
+  const profile = connected && data?.userinfo && typeof data.userinfo === "object"
+    ? data.userinfo as Record<string, unknown> : null;
+  return <section className="account-diagnostics">
+    {profile && <><h3>Compte connecté</h3><dl>{[
+      ["Nom", "name"], ["Identifiant", "preferred_username"], ["Courriel", "email"],
+      ["Courriel vérifié", "email_verified"], ["ID du compte", "sub"],
+    ].map(([label, key]) => profile[key] !== undefined && <div key={key}><dt>{label}</dt><dd>{String(profile[key])}</dd></div>)}</dl></>}
+    {data?.userinfo_error ? <p role="status">Profil indisponible : {String(data.userinfo_error)}</p> : null}
+    <details><summary>Diagnostic de l’issuer — données accessibles</summary>
+      <p>Métadonnées OIDC, clés publiques et tous les champs UserInfo autorisés. Les jetons et secrets sont masqués. Ces données de compte restent réservées à l’admin.</p>
+      <button className="quiet-button" disabled={busy} onClick={() => void refresh()}>{busy ? "Lecture…" : "Actualiser le diagnostic"}</button>
+      {data && <pre>{JSON.stringify(data, null, 2)}</pre>}
+    </details>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
 function Connections() {
   const [session, setSession] = useState<string | null>(() => window.sessionStorage.getItem("hubone-admin-session"));
   const [password, setPassword] = useState("");
@@ -445,6 +481,7 @@ function Connections() {
         {status?.connected ? <div className="integration-result"><span className="integration-check">✓</span><div><strong>Compte relié</strong><p>{status.account ?? "Autorisation accordée"}</p><button className="quiet-button" onClick={() => void disconnect()} disabled={busy}>Déconnecter</button></div></div>
           : status?.phase === "pending" ? <div className="device-flow-card"><div><span className="admin-eyebrow">AUTORISATION EN ATTENTE</span><h2>Confirme la connexion</h2><p>Scanne le code QR ou ouvre le site MrLutin Media, puis saisis ce code.</p><strong className="device-user-code">{status.user_code}</strong>{status.verification_uri && <a className="gold-button" href={status.verification_uri_complete ?? status.verification_uri} target="_blank" rel="noreferrer">Ouvrir MrLutin Media ↗</a>}</div>{status.qr_svg && <img className="device-qr" src={`data:image/svg+xml,${encodeURIComponent(status.qr_svg)}`} alt="Code QR pour autoriser HubOne" />}</div>
           : <div className="integration-result"><span className="integration-check">✦</span><div><strong>{status?.phase === "needs_client_id" ? "Client OAuth à configurer" : status?.phase === "expired" ? "Autorisation expirée" : "Prêt à connecter"}</strong><p>{status?.phase === "needs_client_id" ? "Ajoute le client_id public HubOne dans /etc/hubone/hubone.env, puis redémarre hubone.service." : status?.error ?? "HubOne utilisera l’issuer associé à cette version."}</p><button className="gold-button" onClick={() => void beginDeviceFlow()} disabled={busy || !status?.configured}>{busy ? "Préparation…" : "Connecter le compte"}</button></div></div>}
+        <AccountDiagnostics session={session} connected={status?.connected ?? false} />
         {status && <button className="quiet-button integration-logout" onClick={() => void signOut()}>Fermer la session admin</button>}
       </>}
       {error && <p className="integration-error" role="alert">{error}</p>}

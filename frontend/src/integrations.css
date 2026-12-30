@@ -40,3 +40,10 @@
   .device-flow-card { align-items: flex-start; flex-direction: column; }
   .integration-meta { align-items: flex-start; flex-direction: column; gap: 6px; }
 }
+
+.account-diagnostics { margin-top: 1.5rem; }
+.account-diagnostics dl > div { display: flex; flex-wrap: wrap; gap: 1rem; margin: .5rem 0; }
+.account-diagnostics dt { min-width: 9rem; opacity: .7; }
+.account-diagnostics dd { margin: 0; overflow-wrap: anywhere; }
+.account-diagnostics summary { cursor: pointer; padding: 1rem 0; }
+.account-diagnostics pre { max-height: 32rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: #111; }
