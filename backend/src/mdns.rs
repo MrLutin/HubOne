@@ -20,7 +20,7 @@ pub fn start(hostname: String, port: u16) -> Result<(), String> {
                         &host,
                         ip,
                         port,
-                        &[("path", "/")],
+                        &[("path", "/")][..],
                     ) {
                         Ok(service) => match daemon.register(service) {
                             Ok(()) => {
