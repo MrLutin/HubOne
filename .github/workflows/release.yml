@@ -1,13 +1,8 @@
 name: Release
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main, dev]
   push:
-    tags:
-      - "v*"
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -23,76 +18,64 @@ jobs:
   build:
     name: Build binary after successful CI
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'dev')) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'dev')) ||
       (github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || github.ref_name == 'dev'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Verify CI passed for a manual or tag release
-        if: github.event_name != 'workflow_run'
+      - name: Wait for successful CI
         uses: actions/github-script@v7
         env:
           SOURCE_SHA: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
         with:
           script: |
             const { owner, repo } = context.repo;
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              owner,
-              repo,
-              workflow_id: 'ci.yml',
-              head_sha: process.env.SOURCE_SHA,
-              event: 'push',
-              status: 'completed',
-              per_page: 100,
-            });
-            const passing = data.workflow_runs.some((run) =>
-              run.conclusion === 'success' && ['main', 'dev'].includes(run.head_branch));
-            if (!passing) throw new Error(`No successful main/dev CI run found for ${process.env.SOURCE_SHA}.`);
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: 'ci.yml',
+                head_sha: process.env.SOURCE_SHA,
+                event: 'push',
+                per_page: 100,
+              });
+              const run = data.workflow_runs.find((item) =>
+                item.head_sha === process.env.SOURCE_SHA &&
+                item.head_branch === process.env.SOURCE_BRANCH &&
+                item.event === 'push');
+              if (run?.status === 'completed') {
+                if (run.conclusion !== 'success') {
+                  throw new Error(`CI for ${process.env.SOURCE_BRANCH} ended with ${run.conclusion}.`);
+                }
+                core.info(`CI passed for ${process.env.SOURCE_BRANCH} at ${process.env.SOURCE_SHA}.`);
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 10000));
+            }
+            throw new Error(`Timed out waiting for CI on ${process.env.SOURCE_SHA}.`);
 
       - name: Select build version
         id: release_version
         env:
-          TRIGGER_EVENT: ${{ github.event_name }}
-          WORKFLOW_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          source_branch="$WORKFLOW_BRANCH"
-          if [[ "$TRIGGER_EVENT" == push ]]; then
-            git fetch --force origin main:refs/remotes/origin/main
-            if git ls-remote --exit-code origin refs/heads/dev >/dev/null 2>&1; then
-              git fetch --force origin dev:refs/remotes/origin/dev
-            fi
-            if git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
-              source_branch=main
-            elif git show-ref --verify --quiet refs/remotes/origin/dev && git merge-base --is-ancestor "$SOURCE_SHA" origin/dev; then
-              source_branch=dev
-            else
-              echo "Release tags must point to a commit already present on main or dev." >&2
-              exit 1
-            fi
-          elif [[ "$TRIGGER_EVENT" == workflow_dispatch ]]; then
-            source_branch="$REF_NAME"
-          fi
+          source_branch="$REF_NAME"
 
           if [[ "$source_branch" != main && "$source_branch" != dev ]]; then
             echo "Builds are restricted to main and dev (received $source_branch)." >&2
             exit 1
           fi
 
-          requested_tag=""
-          if [[ "$TRIGGER_EVENT" == push ]]; then
-            requested_tag="$REF_NAME"
-          elif [[ -n "$INPUT_RELEASE_TAG" ]]; then
-            requested_tag="$INPUT_RELEASE_TAG"
-          fi
+          requested_tag="$INPUT_RELEASE_TAG"
 
           if [[ "$source_branch" == dev && -z "$requested_tag" ]]; then
             version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
@@ -197,13 +180,13 @@ jobs:
         env:
           HUBONE_VERSION: ${{ steps.release_version.outputs.version }}
           HUBONE_OIDC_ISSUER: ${{ steps.channel.outputs.issuer }}
-          HUBONE_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+          HUBONE_COMMIT: ${{ github.sha }}
         run: cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
 
       - name: Assemble Linux package
         env:
           BUILD_VERSION: ${{ steps.release_version.outputs.version }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
           BUILD_CHANNEL: ${{ steps.release_version.outputs.channel }}
         run: |
           mkdir -p dist/hubone
@@ -269,7 +252,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
           RELEASE_LABEL: ${{ steps.channel.outputs.label }}
           RELEASE_ISSUER: ${{ steps.channel.outputs.issuer }}
-          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+          RELEASE_COMMIT: ${{ github.sha }}
         with:
           script: |
             const fs = require('fs');
@@ -318,7 +301,7 @@ jobs:
               '',
               `Image Docker : \`ghcr.io/mrlutin/hubone:${process.env.RELEASE_TAG.slice(1)}\` (amd64 et arm64).`,
               '',
-              '`hubone --version`, `hubone version` et `hubone -V` affichent la version et le commit de compilation. Un CI réussi sur `main` publie cette release et l’image `test` dans GHCR.',
+              '`hubone --version`, `hubone version` et `hubone -V` affichent la version et le commit de compilation. Après CI vert, `main` publie une release de test; `dev` publie un artefact binaire et l’image Docker `dev` dans GHCR.',
               '',
               '`hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5. `hubone restart` relance le navigateur local en cas de blocage.',
             );
@@ -333,7 +316,7 @@ jobs:
           overwrite_files: true
           draft: true
           prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
-          target_commitish: ${{ github.event.workflow_run.head_sha || github.sha }}
+          target_commitish: ${{ github.sha }}
           body_path: dist/release-notes.md
           files: |
             hubone-linux-x86_64.tar.gz
