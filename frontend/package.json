@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "test:reload": "node --test test/reload.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "typecheck": "tsc --noEmit --pretty false"
+    "typecheck": "tsc --noEmit --pretty false",
+    "test:voice": "node --test test/kiosk-voice.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cinzel": "^6.0.0",

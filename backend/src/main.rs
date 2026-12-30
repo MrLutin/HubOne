@@ -29,6 +29,7 @@ use tower_http::services::{ServeDir, ServeFile};
 mod local_tls;
 mod mdns;
 mod mrlutin_media;
+mod voice;
 
 fn version() -> &'static str {
     option_env!("HUBONE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -105,6 +106,7 @@ struct AppState {
     refresh: watch::Sender<u64>,
     mrlutin_media: mrlutin_media::MrlutinMedia,
     admin_auth: AdminAuth,
+    voice: voice::Voice,
     root_ca_certificate_der: Option<PathBuf>,
 }
 
@@ -612,6 +614,8 @@ async fn serve() {
         refresh,
         mrlutin_media: mrlutin_media::MrlutinMedia::new(),
         admin_auth: AdminAuth::new(),
+        voice: voice::Voice::new(data_dir())
+            .expect("could not load kiosk approvals or voice configuration"),
         root_ca_certificate_der: identity
             .as_ref()
             .map(|identity| identity.root_certificate_der.clone()),
@@ -620,6 +624,7 @@ async fn serve() {
     listen_for_reload(state.refresh.clone());
 
     let app = Router::new()
+        .merge(voice::routes(state.clone()))
         .route("/api/kiosk/events", get(kiosk_events))
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard))
