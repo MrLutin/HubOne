@@ -33,6 +33,8 @@ cp .env.example .env
 
 The installer generates a 256-bit admin password on first run, saves it in the mode-600 `.env` file and prints it once. It then pulls the latest `main` image and starts the service. To use development builds, set `HUBONE_VERSION=dev` in `.env`. Run the installer again to pull and apply the latest image for that channel. HubOne data and its local certificate authority stay in the `hubone_data` Docker volume.
 
+The image runs as UID 10001. Its `setpriv` launcher acquires only `NET_BIND_SERVICE`, passes that capability to HubOne and enables `no_new_privs` before executing the server. Compose drops every other capability and keeps the root filesystem read-only. Do not set `no-new-privileges` before the launcher runs: Linux would suppress the file capability required for port 443. The Docker workflow verifies the actual server UID, capability sets, `no_new_privs` and HTTPS on port 443 before publishing.
+
 The container uses the host network so the HubOne server can announce `hubone.local` with mDNS. HTTPS serves the kiosk at `/` and administration at `/admin` on port 443. HTTP is bound only to `127.0.0.1:18080` for local health checks. The first browser visit uses HubOne’s local certificate authority; devices must install and trust that CA before browsers treat HTTPS as trusted. The kiosk setup screen links to the public CA certificate.
 
 ## Native HTTPS and mDNS
