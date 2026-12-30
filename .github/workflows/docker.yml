@@ -95,6 +95,22 @@ jobs:
             type=raw,value=${{ steps.image_version.outputs.version }}
             type=raw,value=${{ steps.image_version.outputs.channel }}
             type=raw,value=sha-${{ github.sha }}
+      - name: Build native image for HTTPS startup check
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: hubone:https-smoke
+          build-args: |
+            HUBONE_VERSION=${{ steps.image_version.outputs.version }}
+            HUBONE_COMMIT=${{ github.sha }}
+            HUBONE_OIDC_ISSUER=${{ steps.issuer.outputs.value }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify non-root HTTPS and mDNS startup
+        run: bash deploy/test_docker.sh hubone:https-smoke
       - name: Build and publish Docker image
         uses: docker/build-push-action@v6
         with:
