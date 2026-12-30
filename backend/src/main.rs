@@ -436,6 +436,33 @@ async fn mrlutin_media_status(
     Ok(Json(state.mrlutin_media.status().await))
 }
 
+async fn mrlutin_media_diagnostics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<AdminApiError>)> {
+    if !state.admin_auth.authorized(&headers).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(AdminApiError {
+                error: "Connecte-toi à l’administration HubOne.".into(),
+            }),
+        ));
+    }
+    state
+        .mrlutin_media
+        .diagnostics()
+        .await
+        .map(|value| ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response())
+        .map_err(|error| {
+            (
+                error.status,
+                Json(AdminApiError {
+                    error: error.message,
+                }),
+            )
+        })
+}
+
 async fn mrlutin_media_start(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -635,6 +662,10 @@ async fn serve() {
         .route("/api/admin/login", post(admin_login))
         .route("/api/admin/logout", post(admin_logout))
         .route("/api/integrations/mrlutin-media", get(mrlutin_media_status))
+        .route(
+            "/api/integrations/mrlutin-media/diagnostics",
+            get(mrlutin_media_diagnostics),
+        )
         .route(
             "/api/integrations/mrlutin-media/device",
             post(mrlutin_media_start),

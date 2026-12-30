@@ -189,3 +189,9 @@ npm run test:voice
 ```
 
 The browser test uses synthetic input and local stub services. It validates approval, capture lifecycle, upload, response playback, permission refusal and revocation without recording a real microphone.
+
+### Diagnostic du compte MrLutin Media
+
+Dans **Admin → Connexions**, le compte connecté affiche les champs retournés par `UserInfo` : nom, identifiant, courriel, vérification du courriel et identifiant du compte, lorsqu’ils sont présents. Le panneau **Diagnostic de l’issuer** expose le document de découverte OIDC complet, les clés publiques JWKS et tous les claims UserInfo accessibles avec l’autorisation actuelle. Le bouton d’actualisation relit ces informations sans relancer le Device Flow.
+
+L’endpoint `GET /api/integrations/mrlutin-media/diagnostics` nécessite une session admin locale et répond avec `Cache-Control: no-store`. Les jetons, secrets et mots de passe sont masqués récursivement. Les appels UserInfo et JWKS restent sur l’origine HTTPS de l’issuer, sans suivre les redirections. Une erreur de lecture du profil reste visible indépendamment de la connexion OAuth. Les scopes demandés sont `openid profile email`; les scopes annoncés par l’issuer ne garantissent pas leur attribution. Ce diagnostic n’explore pas les API métier ni les endpoints d’écriture.

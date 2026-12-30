@@ -158,6 +158,7 @@ impl MrlutinMedia {
 
         Self {
             http: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(15))
                 .build()
                 .expect("cannot build HTTP client"),
@@ -188,6 +189,88 @@ impl MrlutinMedia {
             status.qr_svg = render_qr(&status);
         }
         status
+    }
+
+    /// Read-only, admin-only diagnostic. Never serialize the saved credentials.
+    pub async fn diagnostics(&self) -> Result<Value, FlowError> {
+        let discovery: Value = self
+            .http
+            .get(format!(
+                "{}/.well-known/openid-configuration",
+                self.issuer.trim_end_matches('/')
+            ))
+            .send()
+            .await
+            .map_err(upstream_error)?
+            .error_for_status()
+            .map_err(upstream_error)?
+            .json()
+            .await
+            .map_err(upstream_error)?;
+        if discovery
+            .get("issuer")
+            .and_then(Value::as_str)
+            .map(|s| s.trim_end_matches('/'))
+            != Some(self.issuer.trim_end_matches('/'))
+        {
+            return Err(FlowError {
+                status: StatusCode::BAD_GATEWAY,
+                message: "L’issuer annoncé ne correspond pas à la configuration.".into(),
+            });
+        }
+        let mut result = serde_json::json!({
+            "discovery": redact(discovery.clone()),
+            "requested_scopes": ["openid", "profile", "email"],
+            "userinfo": null,
+            "userinfo_error": null,
+            "jwks": null,
+            "jwks_error": null,
+            "note": "Métadonnées publiques et claims autorisés uniquement. Aucun jeton ni secret. Les scopes annoncés ne prouvent pas les permissions accordées."
+        });
+        let issuer_url = reqwest::Url::parse(&self.issuer).ok();
+        for (field, metadata_key) in [("userinfo", "userinfo_endpoint"), ("jwks", "jwks_uri")] {
+            let Some(endpoint) = discovery.get(metadata_key).and_then(Value::as_str) else {
+                continue;
+            };
+            // A discovery document must not redirect bearer credentials to another origin.
+            let allowed = reqwest::Url::parse(endpoint).ok().is_some_and(|url| {
+                url.scheme() == "https"
+                    && issuer_url
+                        .as_ref()
+                        .is_some_and(|issuer| url.origin() == issuer.origin())
+            });
+            let error_key = format!("{field}_error");
+            if !allowed {
+                result[&error_key] = Value::String("Endpoint externe à l’issuer refusé.".into());
+                continue;
+            }
+            let mut request = self.http.get(endpoint);
+            if field == "userinfo" {
+                let Some(connection) =
+                    load_saved(&self.issuer).filter(|c| c.expires_at > now_epoch())
+                else {
+                    result[&error_key] =
+                        Value::String("Reconnecte le compte pour lire son profil.".into());
+                    continue;
+                };
+                request = request.bearer_auth(connection.access_token);
+            }
+            match request.send().await {
+                Ok(response) if response.status().is_success() => match response
+                    .json::<Value>()
+                    .await
+                {
+                    Ok(value) => result[field] = redact(value),
+                    Err(_) => result[&error_key] = Value::String("Réponse JSON invalide.".into()),
+                },
+                Ok(response) => {
+                    result[&error_key] =
+                        Value::String(format!("HTTP {}", response.status().as_u16()))
+                }
+                Err(_) => result[&error_key] = Value::String("Endpoint injoignable.".into()),
+            }
+        }
+        Ok(result)
     }
 
     pub async fn start(&self) -> Result<Status, FlowError> {
@@ -560,4 +643,51 @@ fn render_qr(status: &Status) -> Option<String> {
         .or(status.verification_uri.as_deref())?;
     let code = QrCode::new(url.as_bytes()).ok()?;
     Some(code.render::<svg::Color>().min_dimensions(220, 220).build())
+}
+
+// Provider extensions may include credentials: strip them recursively before returning JSON.
+fn redact(value: Value) -> Value {
+    match value {
+        Value::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| {
+                    let name = key.to_ascii_lowercase();
+                    let secret = name.contains("token")
+                        && !name.ends_with("endpoint")
+                        && !name.ends_with("supported")
+                        || name.contains("secret")
+                        || name.contains("password")
+                        || name == "device_code"
+                        || name == "authorization";
+                    (
+                        key,
+                        if secret {
+                            Value::String("[masqué]".into())
+                        } else {
+                            redact(value)
+                        },
+                    )
+                })
+                .collect(),
+        ),
+        Value::Array(values) => Value::Array(values.into_iter().map(redact).collect()),
+        value => value,
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    #[test]
+    fn redacts_nested_credentials_without_hiding_discovery() {
+        let value = redact(
+            serde_json::json!({"token_endpoint": "https://id.test/token",
+            "nested": [{"access_token": "secret", "client_secret": "secret", "name": "Lutin"}]}),
+        );
+        assert_eq!(value["token_endpoint"], "https://id.test/token");
+        assert_eq!(value["nested"][0]["access_token"], "[masqué]");
+        assert_eq!(value["nested"][0]["client_secret"], "[masqué]");
+        assert_eq!(value["nested"][0]["name"], "Lutin");
+    }
 }
