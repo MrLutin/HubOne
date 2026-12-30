@@ -150,3 +150,42 @@ Open `http://127.0.0.1:8080/` for the kiosk or `http://127.0.0.1:8080/admin` for
 ## License
 
 HubOne is distributed under the PolyForm Noncommercial License 1.0.0. See [`LICENSE`](LICENSE).
+
+## Kiosk microphone (development)
+
+An approved kiosk can record a question with its own microphone and play Morwintar’s reply on that same device. The server handles ScribeCrate transcription, a local OpenAI-compatible chat endpoint such as LM Studio, then Piper synthesis. It returns the transcript, answer and WAV audio to the requesting browser; it does not play the response on the server’s speakers. Audio and conversation text are not saved by HubOne. Upstream services may have their own local logging policies.
+
+1. Open the kiosk over trusted HTTPS and choose **Relier ce kiosque**. Give it a name. No microphone is requested during enrollment.
+2. In **Admin → Connexions → Kiosques et microphones**, sign in with the local admin password, compare the code with the requesting device and approve it. Pending requests expire after 15 minutes.
+3. On the kiosk, select **Parler à Morwintar**, allow the browser microphone, then choose **Arrêter et envoyer**. Recording stops automatically after 30 seconds and releases the microphone before upload.
+4. The answer plays on that kiosk. If the browser blocks automatic playback, use the audio player displayed below the answer. Cancelling or leaving the page releases the microphone.
+
+Every browser profile has its own revocable token. Approvals survive server restarts in the mode-600 `kiosks.json` file in `HUBONE_DATA_DIR`. Revocation blocks subsequent voice requests, including after a page refresh. A request already being processed is not cancelled remotely. Enrollment is bounded to 16 pending requests and 64 approved devices. Audio uploads are limited to 2 MiB, response WAV files to 6 MiB and the server processes one conversation at a time. Browser recording supports WebM/Opus, MP4 (Safari) or Ogg, depending on the available recorder. Physical iPad/Safari validation is still required.
+
+Set the following in the Compose `.env` file (or the native service environment), then recreate/restart the server:
+
+```dotenv
+HUBONE_VOICE_ENABLED=true
+HUBONE_VOICE_STT_URL=http://127.0.0.1:9000/v1/audio/transcriptions
+HUBONE_VOICE_STT_API_KEY=your-local-stt-key
+HUBONE_VOICE_LLM_URL=http://192.168.1.20:1234/v1/chat/completions
+HUBONE_VOICE_LLM_MODEL=your-loaded-model-id
+HUBONE_VOICE_LLM_API_KEY=
+HUBONE_VOICE_TTS_URL=http://127.0.0.1:5000/synthesize
+```
+
+The URLs are full endpoints, not API base URLs. STT and model API keys remain on the server and are never sent to kiosks. This implementation accepts local network service addresses, disables proxy environment variables and does not follow service redirects. Cloud providers require a separate, explicitly consented integration.
+
+With HubOne using `network_mode: host`, STT and Piper must be reachable from the host: publish their ports only on loopback (for example `127.0.0.1:9000:9000` and `127.0.0.1:5000:5000`), or configure another reachable private address. Docker bridge service names are not resolved from a host-network container. Enabling this feature does not install those services.
+
+Validation:
+
+```sh
+cargo build --manifest-path backend/Cargo.toml
+python3 deploy/test_kiosk_voice.py backend/target/debug/hubone
+cd frontend
+npm run build
+npm run test:voice
+```
+
+The browser test uses synthetic input and local stub services. It validates approval, capture lifecycle, upload, response playback, permission refusal and revocation without recording a real microphone.

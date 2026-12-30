@@ -83,6 +83,8 @@ jobs:
           done
           grep -F 'data: 0.0.0-test.11/1' events.log
           kill -0 "$server"
+      - name: Verify kiosk voice authorization and service isolation
+        run: python3 deploy/test_kiosk_voice.py backend/target/debug/hubone
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -99,3 +101,4 @@ jobs:
             npx playwright-core install chromium --only-shell
           fi
           npm run test:reload
+          npm run test:voice

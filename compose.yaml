@@ -26,6 +26,13 @@ services:
       HUBONE_FRONTEND_DIR: /opt/hubone/frontend/dist
       HUBONE_ADMIN_PASSWORD: ${HUBONE_ADMIN_PASSWORD:?run deploy/install-docker.sh to generate one}
       HUBONE_MRLUTIN_CLIENT_ID: ${HUBONE_MRLUTIN_CLIENT_ID:-}
+      HUBONE_VOICE_ENABLED: ${HUBONE_VOICE_ENABLED:-false}
+      HUBONE_VOICE_STT_URL: ${HUBONE_VOICE_STT_URL:-http://127.0.0.1:9000/v1/audio/transcriptions}
+      HUBONE_VOICE_STT_API_KEY: ${HUBONE_VOICE_STT_API_KEY:-}
+      HUBONE_VOICE_LLM_URL: ${HUBONE_VOICE_LLM_URL:-}
+      HUBONE_VOICE_LLM_MODEL: ${HUBONE_VOICE_LLM_MODEL:-}
+      HUBONE_VOICE_LLM_API_KEY: ${HUBONE_VOICE_LLM_API_KEY:-}
+      HUBONE_VOICE_TTS_URL: ${HUBONE_VOICE_TTS_URL:-http://127.0.0.1:5000/synthesize}
     volumes:
       - hubone_data:/var/lib/hubone
 

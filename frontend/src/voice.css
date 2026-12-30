@@ -1,0 +1,22 @@
+.kiosk-voice { width: min(100%, 440px); margin: 20px auto 0; padding: 16px; position: relative; z-index: 2; border: 1px solid #9f8d554d; background: #101410e6; border-radius: 10px; color: #e1dccb; text-align: center; }
+.kiosk-voice label { display: grid; gap: 7px; font-size: 12px; text-align: left; }
+.kiosk-voice input { width: 100%; min-width: 0; border: 1px solid #9f8d5566; border-radius: 5px; background: #101410; padding: 10px; color: #f3ecd8; font: inherit; }
+.voice-button { display: inline-flex; justify-content: center; align-items: center; gap: 10px; min-height: 48px; max-width: 100%; margin: 10px 0 4px; padding: 12px 20px; border: 1px solid #c7af6f; border-radius: 7px; background: #343722; color: #f4e9c6; cursor: pointer; font: inherit; font-size: 14px; }
+.voice-button svg { width: 21px; height: 24px; flex: 0 0 auto; }
+.voice-button.recording { background: #6a2929; border-color: #e6a29b; color: white; }
+.voice-button:disabled { opacity: .55; cursor: wait; }
+.voice-button:focus-visible, .kiosk-voice input:focus-visible { outline: 3px solid #e0c578; outline-offset: 4px; }
+.kiosk-voice p { margin: 8px 0; font-size: 13px; line-height: 1.5; letter-spacing: normal; }
+.kiosk-voice small { display: block; margin-top: 10px; color: #b9bba9; font-size: 11px; line-height: 1.5; letter-spacing: normal; }
+.kiosk-pair-code { display: block; margin: 14px 0; font-size: 25px; letter-spacing: .14em; color: #ebd38d; }
+.voice-error { color: #ffbbb4 !important; }
+.voice-reply { max-height: 180px; overflow: auto; padding: 10px; margin-top: 14px; border-top: 1px solid #9f8d554d; text-align: left; }
+.voice-reply b { color: #ead39c; }
+.kiosk-voice audio { width: 100%; margin-top: 12px; }
+.kiosk-device-list { list-style: none; padding: 0; margin: 16px 0; }
+.kiosk-device-list li { display: flex; justify-content: space-between; gap: 18px; align-items: center; padding: 16px 0; border-top: 1px solid #9f8d554d; }
+.kiosk-device-list li > div:first-child { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.kiosk-device-list span { font-size: 12px; color: #b9bba9; }
+.kiosk-device-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.kiosk-management > p { font-size: 13px; line-height: 1.6; color: #b9bba9; }
+@media (max-width: 600px) { .kiosk-voice { padding: 12px; } .kiosk-device-list li { align-items: flex-start; flex-direction: column; } }
