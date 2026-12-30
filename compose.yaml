@@ -1,0 +1,33 @@
+name: hubone
+
+services:
+  hubone:
+    image: ghcr.io/mrlutin/hubone:${HUBONE_VERSION:-main}
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      HUBONE_BIND: 0.0.0.0:443
+      HUBONE_LOCAL_HTTP_BIND: 127.0.0.1:18080
+      HUBONE_TLS_ENABLED: "true"
+      HUBONE_MDNS_ENABLED: "true"
+      HUBONE_HOSTNAME: hubone.local
+      HUBONE_PUBLIC_URL: https://hubone.local
+      HUBONE_DATA_DIR: /var/lib/hubone
+      HUBONE_FRONTEND_DIR: /opt/hubone/frontend/dist
+      HUBONE_ADMIN_PASSWORD: ${HUBONE_ADMIN_PASSWORD:?run deploy/install-docker.sh to generate one}
+      HUBONE_MRLUTIN_CLIENT_ID: ${HUBONE_MRLUTIN_CLIENT_ID:-}
+    volumes:
+      - hubone_data:/var/lib/hubone
+
+volumes:
+  hubone_data:

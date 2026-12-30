@@ -41,6 +41,26 @@ if [[ ! -x "$base/hubone" || ! -f "$base/VERSION" ]]; then
 fi
 install -d -o root -g root -m 0755 "$base" /usr/local/bin
 install -d -o hubone -g hubone -m 0750 /var/lib/hubone
+install -d -o root -g hubone -m 0750 /etc/hubone
+env_file=/etc/hubone/hubone.env
+if [[ -L "$env_file" ]]; then
+  fail "Le fichier de configuration ne doit pas être un lien symbolique ($env_file)."
+fi
+if [[ ! -e "$env_file" ]]; then
+  install -o root -g hubone -m 0640 /dev/null "$env_file"
+fi
+if ! grep -Eq '^HUBONE_ADMIN_PASSWORD=.+$' "$env_file"; then
+  admin_password="$(/usr/bin/python3 -I -c 'import secrets; print(secrets.token_hex(32))')"
+  if grep -q '^HUBONE_ADMIN_PASSWORD=' "$env_file"; then
+    sed -i "s/^HUBONE_ADMIN_PASSWORD=.*/HUBONE_ADMIN_PASSWORD=$admin_password/" "$env_file"
+  else
+    printf 'HUBONE_ADMIN_PASSWORD=%s\n' "$admin_password" >> "$env_file"
+  fi
+  chown root:hubone "$env_file"
+  chmod 0640 "$env_file"
+  echo "Mot de passe admin HubOne généré : $admin_password"
+  echo "Conserve-le dans un endroit sûr; il est aussi dans $env_file."
+fi
 stage="$(mktemp -d "$base/.install.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 

@@ -23,11 +23,11 @@ ExecStart=/usr/bin/cage -- /usr/bin/chromium --force-dark-mode 'http://127.0.0.1
 EOF
 cp systemd/hubone* hubone-update "$root/package/"
 echo '<html>HubOne</html>' > "$root/package/frontend/dist/index.html"
-sed -e "s|/opt/hubone|$base|g; s|/etc/systemd/system|$units|g" \
+sed -e "s|/opt/hubone|$base|g; s|/etc/systemd/system|$units|g; s|/etc/hubone|$root/etc/hubone|g" \
     -e "s|/usr/local/bin|$root/usr/local/bin|g; s|/run/hubone|$root/run/hubone|g" \
     -e "s|/var/|$root/var/|g; s|/usr/bin/python3|$(command -v python3)|g" \
     -e '/^\[\[ \$EUID/d; /^\[\[ \$(uname -m)/d; /^if ! getent group/,/^fi$/d; /^if ! id hubone/,/^fi$/d' \
-    -e 's/-o root -g root //g; s/-o hubone -g hubone //g; s/{1\.\.20}/1/' \
+    -e 's/-o root -g root //g; s/-o hubone -g hubone //g; s/-o root -g hubone //g; /chown root:hubone/d; s/{1\.\.20}/1/' \
     install.sh > "$root/package/install.sh"
 cat > "$root/package/hubone" <<'EOF'
 #!/bin/bash

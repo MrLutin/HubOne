@@ -1,39 +1,128 @@
 name: Release
 
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, dev]
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Optional release tag; leave empty to create the next test build
+        description: Optional release tag; leave empty to build the branch channel
         required: false
 
 permissions:
+  actions: read
   contents: write
   pull-requests: read
 
 jobs:
-  linux-x86_64:
-    name: Build Linux x86_64 release
+  build:
+    name: Build binary after successful CI
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'dev')) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || github.ref_name == 'dev'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
-      - name: Select release tag
+
+      - name: Verify CI passed for a manual or tag release
+        if: github.event_name != 'workflow_run'
+        uses: actions/github-script@v7
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: 'ci.yml',
+              head_sha: process.env.SOURCE_SHA,
+              event: 'push',
+              status: 'completed',
+              per_page: 100,
+            });
+            const passing = data.workflow_runs.some((run) =>
+              run.conclusion === 'success' && ['main', 'dev'].includes(run.head_branch));
+            if (!passing) throw new Error(`No successful main/dev CI run found for ${process.env.SOURCE_SHA}.`);
+
+      - name: Select build version
         id: release_version
         env:
+          TRIGGER_EVENT: ${{ github.event_name }}
+          WORKFLOW_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          REF_NAME: ${{ github.ref_name }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if [[ -n "$INPUT_RELEASE_TAG" ]]; then
-            release_tag="$INPUT_RELEASE_TAG"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            release_tag="${GITHUB_REF#refs/tags/}"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          source_branch="$WORKFLOW_BRANCH"
+          if [[ "$TRIGGER_EVENT" == push ]]; then
+            git fetch --force origin main:refs/remotes/origin/main
+            if git ls-remote --exit-code origin refs/heads/dev >/dev/null 2>&1; then
+              git fetch --force origin dev:refs/remotes/origin/dev
+            fi
+            if git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+              source_branch=main
+            elif git show-ref --verify --quiet refs/remotes/origin/dev && git merge-base --is-ancestor "$SOURCE_SHA" origin/dev; then
+              source_branch=dev
+            else
+              echo "Release tags must point to a commit already present on main or dev." >&2
+              exit 1
+            fi
+          elif [[ "$TRIGGER_EVENT" == workflow_dispatch ]]; then
+            source_branch="$REF_NAME"
+          fi
+
+          if [[ "$source_branch" != main && "$source_branch" != dev ]]; then
+            echo "Builds are restricted to main and dev (received $source_branch)." >&2
+            exit 1
+          fi
+
+          requested_tag=""
+          if [[ "$TRIGGER_EVENT" == push ]]; then
+            requested_tag="$REF_NAME"
+          elif [[ -n "$INPUT_RELEASE_TAG" ]]; then
+            requested_tag="$INPUT_RELEASE_TAG"
+          fi
+
+          if [[ "$source_branch" == dev && -z "$requested_tag" ]]; then
+            version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo 'channel=dev' >> "$GITHUB_OUTPUT"
+            echo 'tag=' >> "$GITHUB_OUTPUT"
+            echo 'publish_release=false' >> "$GITHUB_OUTPUT"
+            echo "source_branch=$source_branch" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ -n "$requested_tag" ]]; then
+            release_tag="$requested_tag"
+            if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release tag: $release_tag" >&2
+              exit 1
+            fi
+            if [[ "$source_branch" == dev && "$release_tag" != *-* ]]; then
+              echo "A stable release tag must be based on main." >&2
+              exit 1
+            fi
+            if git show-ref --verify --quiet "refs/tags/$release_tag"; then
+              if [[ "$(git rev-parse "$release_tag^{commit}")" != "$SOURCE_SHA" ]]; then
+                echo "Release tag $release_tag already points to another commit." >&2
+                exit 1
+              fi
+            else
+              git tag "$release_tag" "$SOURCE_SHA"
+              git push origin "refs/tags/$release_tag"
+            fi
           else
             git fetch --force --tags origin
             latest_tag="$(git tag --list 'v0.0.0-test.*' --sort=-version:refname | head -n 1)"
@@ -42,9 +131,8 @@ jobs:
               latest_number="${BASH_REMATCH[1]}"
             fi
             next_number=$((10#$latest_number + 1))
-            run_candidate=$((GITHUB_RUN_NUMBER - 1))
-            if (( run_candidate > next_number )); then
-              next_number="$run_candidate"
+            if (( GITHUB_RUN_NUMBER > next_number )); then
+              next_number="$GITHUB_RUN_NUMBER"
             fi
 
             while true; do
@@ -53,7 +141,7 @@ jobs:
                 next_number=$((next_number + 1))
                 continue
               fi
-              git tag "$release_tag" "$GITHUB_SHA"
+              git tag "$release_tag" "$SOURCE_SHA"
               if git push origin "refs/tags/$release_tag"; then
                 break
               fi
@@ -68,26 +156,23 @@ jobs:
             done
           fi
 
-          if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release tag: $release_tag" >&2
-            exit 1
-          fi
+          version="${release_tag#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
-      - name: Select identity issuer for the release channel
+          if [[ "$version" == *-* ]]; then
+            echo 'channel=test' >> "$GITHUB_OUTPUT"
+          else
+            echo 'channel=production' >> "$GITHUB_OUTPUT"
+          fi
+          echo 'publish_release=true' >> "$GITHUB_OUTPUT"
+          echo "source_branch=$source_branch" >> "$GITHUB_OUTPUT"
+
+      - name: Select OIDC issuer for the build channel
         id: channel
         env:
-          RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
+          BUILD_CHANNEL: ${{ steps.release_version.outputs.channel }}
         run: |
-          VERSION="${RELEASE_TAG#v}"
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "$BUILD_CHANNEL" == dev || "$BUILD_CHANNEL" == test ]]; then
             echo 'issuer=https://id.backend-feature-account-port-uwtdgv.laravel.cloud' >> "$GITHUB_OUTPUT"
             echo 'prerelease=true' >> "$GITHUB_OUTPUT"
             echo 'label=BUILD DE TEST' >> "$GITHUB_OUTPUT"
@@ -96,21 +181,31 @@ jobs:
             echo 'prerelease=false' >> "$GITHUB_OUTPUT"
             echo 'label=RELEASE DE PRODUCTION' >> "$GITHUB_OUTPUT"
           fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
       - run: npm ci --prefix frontend
       - run: npm --prefix frontend run build
-      - name: Build HubOne with the release version
+
+      - name: Build HubOne Linux binary
         env:
-          RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
+          HUBONE_VERSION: ${{ steps.release_version.outputs.version }}
           HUBONE_OIDC_ISSUER: ${{ steps.channel.outputs.issuer }}
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          HUBONE_VERSION="$VERSION" HUBONE_OIDC_ISSUER="$HUBONE_OIDC_ISSUER" HUBONE_COMMIT="$GITHUB_SHA" cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
-      - name: Assemble release archive
+          HUBONE_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: cargo build --release --manifest-path backend/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Assemble Linux package
         env:
-          RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
+          BUILD_VERSION: ${{ steps.release_version.outputs.version }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          BUILD_CHANNEL: ${{ steps.release_version.outputs.channel }}
         run: |
-          VERSION="${RELEASE_TAG#v}"
           mkdir -p dist/hubone
           install -m 0755 backend/target/x86_64-unknown-linux-gnu/release/hubone dist/hubone/hubone
           mkdir -p dist/hubone/frontend/dist
@@ -122,14 +217,13 @@ jobs:
           cp deploy/systemd/hubone-update.service deploy/systemd/hubone-update.timer dist/hubone/
           install -m 0755 deploy/install.sh dist/hubone/install.sh
           install -m 0755 deploy/hubone-update dist/hubone/hubone-update
-          test "$(dist/hubone/hubone --version --raw)" = "$VERSION"
-          dist/hubone/hubone --version | grep -F "Build (${GITHUB_SHA:0:7})"
-          printf '%s\n' "$VERSION" > dist/hubone/VERSION
-          printf 'HubOne — %s\n\n' '${{ steps.channel.outputs.label }}' > dist/hubone/BUILD-INFO.txt
+          test "$(dist/hubone/hubone --version --raw)" = "$BUILD_VERSION"
+          dist/hubone/hubone --version | grep -F "Build (${SOURCE_SHA:0:7})"
+          printf '%s\n' "$BUILD_VERSION" > dist/hubone/VERSION
+          printf 'HubOne — %s\n\n' "$BUILD_VERSION" > dist/hubone/BUILD-INFO.txt
           cat >> dist/hubone/BUILD-INFO.txt <<'EOF'
 
           Ce paquet contient le tableau de bord, son installateur Linux et ce guide.
-          Utilise les instructions ci-dessous pour lancer ou installer HubOne.
 
           Démarrage portable (sans installation) :
             ./hubone
@@ -140,31 +234,42 @@ jobs:
             sudo ./install.sh
 
           Les fichiers du programme se trouvent dans /opt/hubone et les données
-          dans /var/lib/hubone. Les mises à jour réutilisent ces emplacements.
+          dans /var/lib/hubone. L’installateur génère le mot de passe admin s’il
+          n’existe pas encore dans /etc/hubone/hubone.env.
 
           Commandes disponibles après installation
             hubone update     Installer la dernière version publiée
             hubone reload     Recharger les pages kiosque et admin comme avec F5
             hubone restart    Redémarrer le navigateur en cas de blocage
-            hubone --version  Afficher la version et le commit (alias : version, -V)
+            hubone --version  Afficher la version et le commit
 
-          Le service démarre avec Linux et recherche les mises à jour chaque jour,
-          y compris les versions de test. L’administration est disponible sur le
-          réseau local au port 8080. Le kiosque est à la racine `/`, le panneau
-          d’administration sur `/admin`, et `/kiosk` reste disponible pour compatibilité.
-          Le manifeste et les icônes permettent l’ajout à l’écran d’accueil sur iPad.
-          L’installation comme web app sur ordinateur exige HTTPS dans le navigateur.
-          HubOne reste une application réseau et ne conserve pas de copie hors ligne.
+          Le service démarre avec Linux et recherche les mises à jour chaque jour.
+          L’administration est disponible sur le réseau local au port 8080.
+          Le kiosque est à la racine `/`, l’administration sur `/admin`, et
+          `/kiosk` reste disponible pour compatibilité.
           EOF
           tar -czf hubone-linux-x86_64.tar.gz -C dist hubone
           sha256sum hubone-linux-x86_64.tar.gz > hubone-linux-x86_64.tar.gz.sha256
+
+      - name: Upload dev binary package
+        if: steps.release_version.outputs.publish_release != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hubone-${{ steps.release_version.outputs.version }}-linux-x86_64
+          path: |
+            hubone-linux-x86_64.tar.gz
+            hubone-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Write release notes with the source PR commits
+        if: steps.release_version.outputs.publish_release == 'true'
         uses: actions/github-script@v7
         env:
           RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
           RELEASE_LABEL: ${{ steps.channel.outputs.label }}
           RELEASE_ISSUER: ${{ steps.channel.outputs.issuer }}
-          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
         with:
           script: |
             const fs = require('fs');
@@ -211,14 +316,16 @@ jobs:
             }
             lines.push(
               '',
-              '`hubone --version`, `hubone version` et `hubone -V` affichent la version et les sept premiers caractères du commit de compilation. Les scripts peuvent utiliser `hubone --version --raw`.',
+              `Image Docker : \`ghcr.io/mrlutin/hubone:${process.env.RELEASE_TAG.slice(1)}\` (amd64 et arm64).`,
               '',
-              '`hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5, sur les appareils connectés. `hubone restart` relance le navigateur de l’écran local en cas de blocage.',
+              '`hubone --version`, `hubone version` et `hubone -V` affichent la version et le commit de compilation. Un CI réussi sur `main` publie cette release et l’image `test` dans GHCR.',
               '',
-              'Après `hubone update`, rechargez manuellement une fois les onglets restés sur une ancienne version. Un rechargement complet peut faire perdre les modifications non enregistrées.',
+              '`hubone reload` recharge entièrement les pages du kiosque et de l’administration, comme F5. `hubone restart` relance le navigateur local en cas de blocage.',
             );
             fs.writeFileSync('dist/release-notes.md', `${lines.join('\n')}\n`);
+
       - name: Create draft release and attach assets
+        if: steps.release_version.outputs.publish_release == 'true'
         id: release
         uses: softprops/action-gh-release@v3
         with:
@@ -226,12 +333,14 @@ jobs:
           overwrite_files: true
           draft: true
           prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ github.event.workflow_run.head_sha || github.sha }}
           body_path: dist/release-notes.md
           files: |
             hubone-linux-x86_64.tar.gz
             hubone-linux-x86_64.tar.gz.sha256
+
       - name: Publish release after assets are attached
+        if: steps.release_version.outputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
