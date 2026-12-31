@@ -54,6 +54,8 @@ struct Discovery {
     device_authorization_endpoint: Option<String>,
     token_endpoint: String,
     userinfo_endpoint: Option<String>,
+    #[serde(default)]
+    scopes_supported: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +222,7 @@ impl MrlutinMedia {
         }
         let mut result = serde_json::json!({
             "discovery": redact(discovery.clone()),
-            "requested_scopes": ["openid", "profile", "email"],
+            "requested_scopes": requested_scopes(&discovery.get("scopes_supported").and_then(Value::as_array).map(|scopes| scopes.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default()).split_whitespace().collect::<Vec<_>>(),
             "userinfo": null,
             "userinfo_error": null,
             "jwks": null,
@@ -313,6 +315,7 @@ impl MrlutinMedia {
                 message: "L’issuer OIDC annoncé ne correspond pas à l’issuer configuré pour cette version de HubOne.".into(),
             });
         }
+        let scopes = requested_scopes(&discovery.scopes_supported);
         let device_endpoint = discovery
             .device_authorization_endpoint
             .ok_or_else(|| FlowError {
@@ -323,7 +326,7 @@ impl MrlutinMedia {
         let response = self
             .http
             .post(device_endpoint)
-            .form(&[("client_id", client_id), ("scope", "openid profile email")])
+            .form(&[("client_id", client_id), ("scope", scopes.as_str())])
             .send()
             .await
             .map_err(upstream_error)?;
@@ -577,6 +580,15 @@ impl MrlutinMedia {
     }
 }
 
+fn requested_scopes(supported: &[String]) -> String {
+    let base = "openid profile email";
+    if supported.iter().any(|scope| scope == "role") {
+        format!("{base} role")
+    } else {
+        base.to_owned()
+    }
+}
+
 fn upstream_error(error: reqwest::Error) -> FlowError {
     FlowError {
         status: StatusCode::BAD_GATEWAY,
@@ -679,6 +691,15 @@ fn redact(value: Value) -> Value {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+    #[test]
+    fn requests_role_only_when_advertised() {
+        assert_eq!(
+            requested_scopes(&["openid".into(), "role".into()]),
+            "openid profile email role"
+        );
+        assert_eq!(requested_scopes(&["openid".into()]), "openid profile email");
+        assert_eq!(requested_scopes(&[]), "openid profile email");
+    }
     #[test]
     fn redacts_nested_credentials_without_hiding_discovery() {
         let value = redact(
