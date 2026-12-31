@@ -333,7 +333,7 @@ function AccountDiagnostics({ session, connected }: { session: string; connected
   return <section className="account-diagnostics">
     {profile && <><h3>Compte connecté</h3><dl>{[
       ["Nom", "name"], ["Identifiant", "preferred_username"], ["Courriel", "email"],
-      ["Courriel vérifié", "email_verified"], ["ID du compte", "sub"],
+      ["Courriel vérifié", "email_verified"], ["Rôle", "role"], ["ID du compte", "sub"],
     ].map(([label, key]) => profile[key] !== undefined && <div key={key}><dt>{label}</dt><dd>{String(profile[key])}</dd></div>)}</dl></>}
     {data?.userinfo_error ? <p role="status">Profil indisponible : {String(data.userinfo_error)}</p> : null}
     <details><summary>Diagnostic de l’issuer — données accessibles</summary>

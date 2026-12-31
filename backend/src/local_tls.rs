@@ -28,6 +28,14 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
     let certificate = directory.join("hubone-local-server.pem");
     let private_key = directory.join("hubone-local-server-key.pem");
 
+    let certificate_exists = certificate.exists();
+    let private_key_exists = private_key.exists();
+    if certificate_exists != private_key_exists {
+        return Err(certificate_error(
+            "HubOne server TLS identity is incomplete. Restore both server files from backup.",
+        ));
+    }
+
     let root_cert_exists = root_certificate.exists();
     let root_key_exists = root_private_key.exists();
     if root_cert_exists != root_key_exists {
@@ -35,6 +43,10 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
             io::ErrorKind::InvalidData,
             "HubOne local CA is incomplete. Restore both CA files from backup; do not regenerate only one.",
         ));
+    }
+
+    if certificate_exists && !root_cert_exists {
+        return Err(certificate_error("HubOne local CA is missing for an existing server identity. Restore the CA from backup."));
     }
 
     let root_key = if root_key_exists {
@@ -63,10 +75,48 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
         key
     };
 
-    let issuer = Issuer::new(root_params(), root_key);
+    let root_pem = fs::read_to_string(&root_certificate)?;
+    let root_der = decode_certificate_pem(&root_pem)?;
+    let (_, root) = x509_parser::parse_x509_certificate(&root_der).map_err(certificate_error)?;
+    if root.public_key().subject_public_key.data.as_ref() != root_key.public_key_raw()
+        || !root.validity().is_valid()
+    {
+        return Err(certificate_error("HubOne local CA is expired, not yet valid, or does not match its key. Restore a valid identity from backup."));
+    }
+    if certificate_exists {
+        let der = decode_certificate_pem(&fs::read_to_string(&certificate)?)?;
+        let (_, server) = x509_parser::parse_x509_certificate(&der).map_err(certificate_error)?;
+        let key =
+            KeyPair::from_pem(&fs::read_to_string(&private_key)?).map_err(certificate_error)?;
+        if server.public_key().subject_public_key.data.as_ref() != key.public_key_raw() {
+            return Err(certificate_error(
+                "HubOne server certificate does not match its key. Restore both files from backup.",
+            ));
+        }
+        server
+            .verify_signature(Some(root.public_key()))
+            .map_err(certificate_error)?;
+        let hostname_matches = server.subject_alternative_name().map_err(certificate_error)?
+            .is_some_and(|san| san.value.general_names.iter().any(|name|
+                matches!(name, x509_parser::extensions::GeneralName::DNSName(name) if *name == hostname)));
+        let renewal_at = OffsetDateTime::now_utc() + Duration::days(30);
+        if hostname_matches
+            && server.validity().is_valid()
+            && server.validity().not_after.timestamp() > renewal_at.unix_timestamp()
+        {
+            return Ok(Identity {
+                certificate,
+                private_key,
+                root_certificate_der,
+            });
+        }
+    }
+    // Renew only the server certificate, under the persisted trusted CA.
+    let issuer = Issuer::from_ca_cert_pem(&root_pem, root_key).map_err(certificate_error)?;
     let mut server_params =
         CertificateParams::new(vec![hostname.to_owned()]).map_err(certificate_error)?;
     server_params.is_ca = IsCa::ExplicitNoCa;
+    server_params.use_authority_key_identifier_extension = true;
     server_params
         .distinguished_name
         .push(DnType::CommonName, hostname);
@@ -156,4 +206,80 @@ fn set_directory_permissions(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Directory(PathBuf);
+    impl Directory {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!(
+                "hubone-tls-{}-{}",
+                process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            )))
+        }
+    }
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn restart_preserves_server_certificate_key_and_ca() {
+        let directory = Directory::new();
+        let first = ensure_identity(&directory.0, "hubone.local").unwrap();
+        let certificate = fs::read(&first.certificate).unwrap();
+        let key = fs::read(&first.private_key).unwrap();
+        let ca = fs::read(&first.root_certificate_der).unwrap();
+        let second = ensure_identity(&directory.0, "hubone.local").unwrap();
+        assert_eq!(certificate, fs::read(second.certificate).unwrap());
+        assert_eq!(key, fs::read(second.private_key).unwrap());
+        assert_eq!(ca, fs::read(second.root_certificate_der).unwrap());
+    }
+    #[test]
+    fn hostname_change_renews_leaf_but_keeps_ca() {
+        let directory = Directory::new();
+        let first = ensure_identity(&directory.0, "hubone.local").unwrap();
+        let certificate = fs::read(&first.certificate).unwrap();
+        let ca = fs::read(&first.root_certificate_der).unwrap();
+        let second = ensure_identity(&directory.0, "other.local").unwrap();
+        assert_ne!(certificate, fs::read(second.certificate).unwrap());
+        assert_eq!(ca, fs::read(second.root_certificate_der).unwrap());
+    }
+    #[test]
+    fn expiring_server_certificate_is_renewed_under_the_same_ca() {
+        let directory = Directory::new();
+        let identity = ensure_identity(&directory.0, "hubone.local").unwrap();
+        let ca = fs::read(&identity.root_certificate_der).unwrap();
+        let root_pem =
+            fs::read_to_string(directory.0.join("pki/hubone-local-root-ca.pem")).unwrap();
+        let root_key = KeyPair::from_pem(
+            &fs::read_to_string(directory.0.join("pki/hubone-local-root-ca-key.pem")).unwrap(),
+        )
+        .unwrap();
+        let issuer = Issuer::from_ca_cert_pem(&root_pem, root_key).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new(vec!["hubone.local".into()]).unwrap();
+        params.not_before = OffsetDateTime::now_utc() - Duration::days(1);
+        params.not_after = OffsetDateTime::now_utc() + Duration::days(2);
+        let expiring = params.signed_by(&key, &issuer).unwrap().pem();
+        fs::write(&identity.certificate, &expiring).unwrap();
+        fs::write(&identity.private_key, key.serialize_pem()).unwrap();
+        let renewed = ensure_identity(&directory.0, "hubone.local").unwrap();
+        assert_ne!(expiring.as_bytes(), fs::read(renewed.certificate).unwrap());
+        assert_eq!(ca, fs::read(renewed.root_certificate_der).unwrap());
+    }
+    #[test]
+    fn incomplete_identity_is_not_silently_replaced() {
+        let directory = Directory::new();
+        let first = ensure_identity(&directory.0, "hubone.local").unwrap();
+        let certificate = fs::read(&first.certificate).unwrap();
+        fs::remove_file(first.private_key).unwrap();
+        assert!(ensure_identity(&directory.0, "hubone.local").is_err());
+        assert_eq!(certificate, fs::read(first.certificate).unwrap());
+    }
 }
