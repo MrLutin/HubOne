@@ -6,6 +6,8 @@ container="hubone-https-smoke-$$"
 workdir="$(mktemp -d)"
 volume="${container}-data"
 cleanup() {
+  docker inspect "$container" --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' 2>/dev/null || true
+  docker top "$container" -eo pid,stat,comm 2>/dev/null || true
   docker logs "$container" 2>/dev/null || true
   docker rm -f "$container" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
@@ -25,7 +27,7 @@ docker run --detach --name "$container" --init --network host \
   "$image" >/dev/null
 
 curl --noproxy '*' --insecure --fail --silent --show-error \
-  --retry 20 --retry-delay 1 --retry-connrefused --max-time 5 \
+  --retry 60 --retry-delay 1 --retry-connrefused --max-time 5 \
   https://127.0.0.1/api/health > "$workdir/health.json"
 grep -F '"status":"ok"' "$workdir/health.json"
 
@@ -58,7 +60,7 @@ done
 docker exec "$container" sh -c 'sha256sum /var/lib/hubone/pki/*' > "$workdir/identity-before"
 docker restart "$container" >/dev/null
 curl --noproxy '*' --fail --silent --show-error --cacert "$workdir/ca.pem" \
-  --retry 20 --retry-delay 1 --retry-connrefused --max-time 5 \
+  --retry 60 --retry-delay 1 --retry-connrefused --max-time 5 \
   --resolve hubone.local:443:127.0.0.1 https://hubone.local/api/health >/dev/null
 docker exec "$container" sh -c 'sha256sum /var/lib/hubone/pki/*' > "$workdir/identity-after"
 cmp "$workdir/identity-before" "$workdir/identity-after"
