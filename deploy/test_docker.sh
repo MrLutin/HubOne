@@ -4,16 +4,18 @@ set -euo pipefail
 image="${1:?usage: test_docker.sh IMAGE}"
 container="hubone-https-smoke-$$"
 workdir="$(mktemp -d)"
+volume="${container}-data"
 cleanup() {
   docker logs "$container" 2>/dev/null || true
   docker rm -f "$container" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
   rm -rf "$workdir"
 }
 trap cleanup EXIT
 
 docker run --detach --name "$container" --init --network host \
   --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only --tmpfs /tmp \
-  --tmpfs /var/lib/hubone:uid=10001,gid=10001,mode=0750 \
+  --volume "$volume:/var/lib/hubone" \
   --env HUBONE_BIND=0.0.0.0:443 \
   --env HUBONE_LOCAL_HTTP_BIND=off \
   --env HUBONE_TLS_ENABLED=true --env HUBONE_MDNS_ENABLED=true \
@@ -51,3 +53,12 @@ for path in / /admin; do
   curl --noproxy '*' --fail --silent --show-error --cacert "$workdir/ca.pem" \
     --resolve hubone.local:443:127.0.0.1 "https://hubone.local$path" >/dev/null
 done
+
+# A deployment must retain the same CA, server certificate and private key.
+docker exec "$container" sh -c 'sha256sum /var/lib/hubone/pki/*' > "$workdir/identity-before"
+docker restart "$container" >/dev/null
+curl --noproxy '*' --fail --silent --show-error --cacert "$workdir/ca.pem" \
+  --retry 20 --retry-delay 1 --retry-connrefused --max-time 5 \
+  --resolve hubone.local:443:127.0.0.1 https://hubone.local/api/health >/dev/null
+docker exec "$container" sh -c 'sha256sum /var/lib/hubone/pki/*' > "$workdir/identity-after"
+cmp "$workdir/identity-before" "$workdir/identity-after"
