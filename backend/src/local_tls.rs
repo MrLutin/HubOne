@@ -19,6 +19,10 @@ pub struct Identity {
 
 pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> {
     let directory = data_dir.join("pki");
+    eprintln!(
+        "HubOne loading local TLS identity from {}",
+        directory.display()
+    );
     fs::create_dir_all(&directory)?;
     set_directory_permissions(&directory)?;
 
@@ -50,11 +54,13 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
     }
 
     let root_key = if root_key_exists {
+        eprintln!("HubOne reusing local certificate authority");
         let pem = fs::read_to_string(&root_private_key)?;
         let der = decode_certificate_pem(&fs::read_to_string(&root_certificate)?)?;
         write_atomic(&root_certificate_der, &der, 0o644)?;
         KeyPair::from_pem(&pem).map_err(certificate_error)?
     } else {
+        eprintln!("HubOne creating local certificate authority");
         let key = KeyPair::generate().map_err(certificate_error)?;
         let mut params = root_params();
         let now = OffsetDateTime::now_utc();
@@ -104,6 +110,7 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
             && server.validity().is_valid()
             && server.validity().not_after.timestamp() > renewal_at.unix_timestamp()
         {
+            eprintln!("HubOne reusing existing server certificate and key");
             return Ok(Identity {
                 certificate,
                 private_key,
@@ -111,6 +118,7 @@ pub fn ensure_identity(data_dir: &Path, hostname: &str) -> io::Result<Identity> 
             });
         }
     }
+    eprintln!("HubOne issuing server certificate under the persisted local CA");
     // Renew only the server certificate, under the persisted trusted CA.
     let issuer = Issuer::from_ca_cert_pem(&root_pem, root_key).map_err(certificate_error)?;
     let mut server_params =
