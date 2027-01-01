@@ -47,3 +47,10 @@
 .account-diagnostics dd { margin: 0; overflow-wrap: anywhere; }
 .account-diagnostics summary { cursor: pointer; padding: 1rem 0; }
 .account-diagnostics pre { max-height: 32rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: #111; }
+
+.codex-consent { display: flex; align-items: flex-start; gap: .7rem; margin: 1rem 0; line-height: 1.6; }
+.codex-consent input { width: 1.2rem; height: 1.2rem; flex: 0 0 auto; margin-top: .2rem; }
+.codex-api-key { margin: 1rem 0; }
+.codex-api-key label { display: grid; gap: .5rem; }
+.codex-api-key input { width: 100%; min-width: 0; padding: .7rem; background: #151914; border: 1px solid #9f8d5566; color: #f3ecd8; font: inherit; }
+.codex-connection small { display: block; margin-top: 1rem; line-height: 1.6; }

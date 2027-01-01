@@ -1,3 +1,21 @@
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS codex-cli
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) target=x86_64-unknown-linux-musl; checksum=5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008 ;; \
+      arm64) target=aarch64-unknown-linux-musl; checksum=4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c ;; \
+      *) exit 1 ;; \
+    esac; \
+    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-${target}.tar.gz" -o /tmp/codex.tar.gz; \
+    echo "$checksum  /tmp/codex.tar.gz" | sha256sum -c -; \
+    mkdir /out; tar -xzf /tmp/codex.tar.gz -C /out; \
+    mv "/out/codex-${target}" /out/codex; chmod 755 /out/codex; \
+    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+      https://raw.githubusercontent.com/openai/codex/rust-v0.180.0/LICENSE -o /out/LICENSE
+
 FROM node:22-bookworm-slim AS frontend-build
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -27,6 +45,8 @@ RUN apt-get update \
     && install -d -o hubone -g hubone -m 0750 /var/lib/hubone \
     && setcap cap_net_bind_service=ep /usr/bin/setpriv
 WORKDIR /opt/hubone
+COPY --from=codex-cli /out/codex /usr/local/bin/codex
+COPY --from=codex-cli /out/LICENSE /usr/share/doc/codex/LICENSE
 COPY --from=backend-build --chown=root:root /src/backend/target/release/hubone /usr/local/bin/hubone
 COPY --from=frontend-build --chown=root:root /src/frontend/dist ./frontend/dist
 ENV HUBONE_DATA_DIR=/var/lib/hubone \

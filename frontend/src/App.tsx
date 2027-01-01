@@ -1,3 +1,4 @@
+import { CodexConnection } from "./CodexConnection";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { followReloads } from "./liveReload";
 import { KioskManagement, KioskVoice } from "./KioskVoice";
@@ -486,6 +487,7 @@ function Connections() {
       </>}
       {error && <p className="integration-error" role="alert">{error}</p>}
     </section>
+    <CodexConnection session={session} onExpired={expireSession} />
     <KioskManagement session={session} onExpired={expireSession} />
     <section className="connection-list"><div className="admin-section-title"><div><div className="admin-eyebrow">CONNECTEURS ENVISAGÉS</div><h2>Les portes à ouvrir</h2></div></div><div className="provider-row"><span className="provider-symbol">H</span><div><strong>Hermes</strong><small>Assistant personnel</small></div><span>À CONFIGURER</span></div><div className="provider-row"><span className="provider-symbol">O</span><div><strong>OpenClaw</strong><small>Agent et outils</small></div><span>À CONFIGURER</span></div><div className="provider-row"><span className="provider-symbol">✧</span><div><strong>Autres assistants</strong><small>GPT, Claude Code et connecteurs personnalisés</small></div><span>BIENTÔT</span></div></section>
   </>;

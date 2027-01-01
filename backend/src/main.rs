@@ -26,6 +26,7 @@ use tokio::sync::{watch, Mutex};
 use tokio_stream::{wrappers::WatchStream, StreamExt};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod codex_gateway;
 mod local_tls;
 mod mdns;
 mod mrlutin_media;
@@ -107,6 +108,7 @@ struct AppState {
     mrlutin_media: mrlutin_media::MrlutinMedia,
     admin_auth: AdminAuth,
     voice: voice::Voice,
+    gateway: codex_gateway::Gateway,
     root_ca_certificate_der: Option<PathBuf>,
 }
 
@@ -639,6 +641,8 @@ async fn serve() {
     let (refresh, _) = watch::channel(0_u64);
     let state = AppState {
         refresh,
+        gateway: codex_gateway::Gateway::new(data_dir())
+            .expect("could not initialize Codex gateway"),
         mrlutin_media: mrlutin_media::MrlutinMedia::new(),
         admin_auth: AdminAuth::new(),
         voice: voice::Voice::new(data_dir())
@@ -652,6 +656,7 @@ async fn serve() {
 
     let app = Router::new()
         .merge(voice::routes(state.clone()))
+        .merge(codex_gateway::routes(state.clone()))
         .route("/api/kiosk/events", get(kiosk_events))
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard))
