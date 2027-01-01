@@ -85,6 +85,8 @@ jobs:
           kill -0 "$server"
       - name: Verify kiosk voice authorization and service isolation
         run: python3 deploy/test_kiosk_voice.py backend/target/debug/hubone
+      - name: Verify Codex gateway auth, protocol and isolation
+        run: python3 deploy/test_codex_gateway.py backend/target/debug/hubone
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -102,3 +104,4 @@ jobs:
           fi
           npm run test:reload
           npm run test:voice
+          npm run test:codex

@@ -9,7 +9,8 @@
     "test:reload": "node --test test/reload.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit --pretty false",
-    "test:voice": "node --test test/kiosk-voice.mjs"
+    "test:voice": "node --test test/kiosk-voice.mjs",
+    "test:codex": "node --test test/codex-admin.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cinzel": "^6.0.0",

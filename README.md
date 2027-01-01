@@ -199,3 +199,40 @@ L’endpoint `GET /api/integrations/mrlutin-media/diagnostics` nécessite une se
 ### Persisting local HTTPS identity
 
 HubOne keeps its local CA, server certificate and private keys in `HUBONE_DATA_DIR/pki` (`/var/lib/hubone/pki` in the persistent Compose volume). Deployments and restarts reuse the existing server certificate and key. The server renews its leaf certificate under the same CA when fewer than 30 days remain or the hostname changes. Incomplete, mismatched or corrupted identities cause a startup error rather than silently replacing trusted credentials. Keep the data volume when updating; do not run `docker compose down -v` unless intentionally deleting the installation.
+
+
+## Codex subscription gateway (development)
+
+The Rust server exposes an authenticated, OpenAI-compatible subset at `https://hubone.local/api/v1`. Codex CLI **0.180.0** is included in the Docker image for amd64 and arm64, downloaded from the official release with pinned SHA-256 checksums. Native installations keep using the HubOne binary and must install Codex separately, or set `HUBONE_CODEX_BIN` to its executable. `HUBONE_CODEX_ENABLED=false` disables the integration.
+
+### Connect a personal ChatGPT subscription
+
+1. Open **Admin → Connexions IA → Codex · abonnement ChatGPT** and sign in with the local admin password.
+2. Read and accept the notice that requests go to OpenAI and use the subscription's limits. Select **Obtenir un Device Code**, open the official authorization link, and enter the displayed code. Device-code login may need to be enabled in the ChatGPT account's security settings.
+3. The admin checks connection status automatically. Codex manages OAuth renewal; HubOne never returns the GPT access/refresh tokens to browsers or API callers.
+4. Generate a dedicated HubOne API key. Copy it when displayed; it is not shown again. Replacing it immediately revokes the previous key for subsequent requests. The local admin password cannot authenticate `/api/v1` requests.
+
+Codex runs as an unprivileged child process over private stdio, not an exposed RPC port. Its isolated home lives under `HUBONE_DATA_DIR/codex/home`; the API key is stored separately with mode 600. Keep the persistent data volume between deployments. This integration does not copy or reuse another Linux user's Codex credentials. Each installation connects its own authorized account; the gateway is for personal, locally hosted use rather than sharing one subscription as a public service.
+
+### Connect Open WebUI on another machine
+
+- Chat connection base URL: `https://hubone.local/api/v1`; key: the dedicated HubOne key. Choose a chat model returned by `/models`.
+- This first version accepts **text conversations**. Disable model tools/function calling and use **Legacy** function-calling mode in Open WebUI when using its image toggle. Native tool-call delegation, RAG tool execution and arbitrary function calls are not implemented by this gateway.
+- Image connection: OpenAI-compatible, same URL and key, model **`codex-image`**, response format `b64_json`, size `auto`, `1024x1024`, `1536x1024` or `1024x1536`. `codex-image` is a HubOne alias that asks Codex's built-in image tool; it is not a separate entitlement or upstream chat model.
+- The TrueNAS Open WebUI container must resolve `hubone.local` to the iMac and trust HubOne's existing local CA. If mDNS is unavailable inside that container, add a host/DNS entry for `hubone.local` pointing to the server's LAN IP. Install the CA in the container's trust store; keep TLS verification enabled.
+
+| Endpoint | Supported behavior |
+| --- | --- |
+| `GET /api/v1/models` | Codex's account catalog plus the `codex-image` alias; a catalog listing does not guarantee entitlement |
+| `POST /api/v1/chat/completions` | Text `system`, `developer`, `user` and `assistant` history; JSON response or SSE with `stream: true` |
+| `POST /api/v1/images/generations` | One image per request (`n: 1`), returned as `data[].b64_json` |
+
+Unsupported chat sampling/output parameters and tools are rejected rather than silently applied. Image size and quality are passed as composition hints to the built-in tool; exact pixel dimensions are not guaranteed. Image editing and URL-based image responses are not yet supported. Images returned through Open WebUI are retained according to Open WebUI's own storage settings.
+
+Only one generation runs at a time; concurrent attempts receive HTTP 429. Requests have bounded bodies and generation deadlines (180 seconds for chat, 300 for images). Each API call uses a new ephemeral Codex thread, with its text history supplied by the caller. Temporary workspace images are deleted after the request. Streaming forwards only public assistant text, not reasoning or raw tool events. Shell, command execution, patching, apps, plugins, browser and multi-agent tools are disabled; any interactive approval request fails closed. Named permission profiles deny filesystem access outside the per-request workspace and Codex’s minimal runtime paths. Chat workspaces are read-only; image workspaces are writable. API clients cannot supply filesystem paths or Codex configuration. A non-streaming request already in progress may finish after its client disconnects; the generation permit remains held until it ends.
+
+OpenAI processes the submitted messages and images using the account's subscription allowances and policies. No API-key billing fallback is configured. Included access and limits depend on the connected account; image generation can consume the allowance faster than ordinary text. Disconnecting GPT blocks subsequent generations; key replacement does not cancel a request already in progress.
+
+Admin endpoints (local admin session required): `GET /api/admin/codex`, `POST /api/admin/codex/device` with `{"consent":true}`, `POST /api/admin/codex/disconnect`, and `POST /api/admin/codex/api-key`.
+
+Validation: `python3 deploy/test_codex_gateway.py backend/target/debug/hubone` uses a local fake RPC server to exercise authorization, consent, SSE, image retrieval/path isolation, concurrency, key rotation and restart persistence. `npm run test:codex` exercises the admin UI in Chromium. The Docker smoke test initializes the packaged real Codex app-server with a fresh account, verifies non-root HTTPS and checks unchanged TLS files across restart. A real subscription login and a live text/image request must be validated after the user completes Device Code authorization.
