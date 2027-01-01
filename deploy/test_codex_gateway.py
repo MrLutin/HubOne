@@ -91,6 +91,12 @@ with tempfile.TemporaryDirectory(prefix='hubone-gateway-test-') as root:
         assert code == 200 and 'data: [DONE]' in result and 'Bonjour' in result
         assert 'fake-private-reasoning' not in result
         assert request('/api/v1/chat/completions', {**chat, 'tools': [{'type': 'function'}]}, key)[0] == 400
+        code, result = request('/api/v1/chat/completions', {**chat, 'tools': [], 'tool_choice': 'none', 'response_format': {'type': 'text'}, 'logprobs': False, 'stop': []}, key)
+        assert code == 200 and result['choices'][0]['message']['content'] == 'Bonjour Lutin.'
+        code, result = request('/api/v1/chat/completions', {**chat, 'tools': [{'type': 'function'}]}, key)
+        assert code == 400 and 'Legacy' in result['error']['message']
+        code, result = request('/api/v1/chat/completions', {**chat, 'temperature': 0.7}, key)
+        assert code == 400 and 'temperature' in result['error']['message']
         failed = {**chat, 'messages': [{'role': 'user', 'content': 'fail-test'}]}
         code, result = request('/api/v1/chat/completions', failed, key)
         assert code == 502 and 'fake-secret' not in json.dumps(result)

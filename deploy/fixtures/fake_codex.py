@@ -12,6 +12,8 @@ home = Path(os.environ['CODEX_HOME'])
 assert 'HUBONE_ADMIN_PASSWORD' not in os.environ
 assert 'OPENAI_API_KEY' not in os.environ
 config = (home / 'config.toml').read_text()
+assert 'features.code_mode_host=true' in config
+assert 'project_doc_max_bytes=0' in config
 assert 'features.shell_tool=false' in config
 assert 'features.unified_exec=false' in config
 assert 'features.apps=false' in config
@@ -96,6 +98,7 @@ for line in sys.stdin:
         assert params['approvalsReviewer'] == 'user'
         assert params['ephemeral'] is True
         assert params['config']['default_permissions'] in ['hubone-chat', 'hubone-images']
+        assert params['config']['project_doc_max_bytes'] == 0
         assert 'sandbox' not in params
         thread = 'thread-' + str(len(threads))
         threads[thread] = {'cwd': params['cwd'], 'image': params['config']['features.image_generation']}
