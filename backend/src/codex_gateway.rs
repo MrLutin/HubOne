@@ -218,6 +218,8 @@ impl Gateway {
             "cli_auth_credentials_store=\"file\"",
             "analytics.enabled=false",
             "history.persistence=\"none\"",
+            // API requests use only the supplied conversation, never repository instructions.
+            "project_doc_max_bytes=0",
             "default_permissions=\"hubone-chat\"",
             "permissions.hubone-chat.filesystem.\":root\"=\"deny\"",
             "permissions.hubone-chat.filesystem.\":minimal\"=\"read\"",
@@ -240,7 +242,9 @@ impl Gateway {
             "features.config_tools=false",
             "features.host_skills_read=false",
             "features.memory_tool=false",
-            "features.code_mode=false",
+            // Current catalog models require the official isolated JS tool dispatcher.
+            "features.code_mode_host=true",
+            "features.code_mode=true",
             "features.request_permissions=false",
             "features.request_rule=false",
             "features.view_image=false",
@@ -522,22 +526,65 @@ fn conversation(request: &ChatRequest) -> Result<String> {
     {
         return Err(invalid());
     }
-    for key in [
-        "tools",
-        "tool_choice",
-        "functions",
-        "function_call",
-        "response_format",
-        "temperature",
-        "top_p",
-        "max_tokens",
-        "max_completion_tokens",
-        "stop",
-        "logprobs",
+    // Open WebUI may serialize disabled features instead of omitting them.
+    // Accept their no-op forms, but never silently discard an active tool request.
+    for key in ["tools", "functions"] {
+        if request
+            .extra
+            .get(key)
+            .is_some_and(|v| !v.is_null() && !v.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST,
+                "Les outils Native ne sont pas pris en charge. Dans Open WebUI, sélectionne Function Calling : Legacy et désactive les outils intégrés pour ce modèle. Pour les images, configure séparément /api/v1/images/generations avec le modèle codex-image."));
+        }
+    }
+    for key in ["tool_choice", "function_call"] {
+        if request
+            .extra
+            .get(key)
+            .is_some_and(|v| !v.is_null() && v != "none")
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST,
+                "tool_choice/function_call non pris en charge. Dans Open WebUI, utilise Function Calling : Legacy et désactive les outils intégrés."));
+        }
+    }
+    if request
+        .extra
+        .get("response_format")
+        .is_some_and(|v| !v.is_null() && v != &json!({"type":"text"}))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST,
+            "response_format non pris en charge : utilise le format texte par défaut, sans schéma JSON."));
+    }
+    for (key, message) in [
+        ("temperature", "temperature non pris en charge par Codex. Remets ce paramètre à Default dans les paramètres avancés Open WebUI."),
+        ("top_p", "top_p non pris en charge par Codex. Remets ce paramètre à Default dans les paramètres avancés Open WebUI."),
+        ("max_tokens", "max_tokens non pris en charge par Codex. Remets ce paramètre à Default dans les paramètres avancés Open WebUI."),
+        ("max_completion_tokens", "max_completion_tokens non pris en charge par Codex. Remets ce paramètre à Default dans les paramètres avancés Open WebUI."),
     ] {
         if request.extra.get(key).is_some_and(|v| !v.is_null()) {
-            return Err(invalid());
+            return Err(ApiError(StatusCode::BAD_REQUEST, message));
         }
+    }
+    if request
+        .extra
+        .get("stop")
+        .is_some_and(|v| !v.is_null() && !v.as_array().is_some_and(Vec::is_empty))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "stop non pris en charge par Codex. Retire les séquences d’arrêt dans Open WebUI.",
+        ));
+    }
+    if request
+        .extra
+        .get("logprobs")
+        .is_some_and(|v| !v.is_null() && v != false)
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "logprobs non pris en charge par Codex. Désactive cette option dans Open WebUI.",
+        ));
     }
     if request
         .extra
@@ -742,7 +789,7 @@ impl Gateway {
         let mut events = rpc.events.subscribe();
         let thread=rpc.call("thread/start",json!({"model":model,"cwd":job,"ephemeral":true,"approvalPolicy":"never","approvalsReviewer":"user",
             "developerInstructions":"Tu es l’assistant de la passerelle HubOne. Réponds dans la langue de l’utilisateur. Les discussions API ne donnent accès à aucun terminal, fichier du serveur, plugin ou outil externe. N’exécute aucune commande. Pour une demande d’image, utilise uniquement l’outil de génération intégré.",
-            "config":{"default_permissions":if image {"hubone-images"} else {"hubone-chat"},"features.image_generation":image,"tools.image_generation.storage":"workspace"}})).await;
+            "config":{"project_doc_max_bytes":0,"default_permissions":if image {"hubone-images"} else {"hubone-chat"},"features.image_generation":image,"tools.image_generation.storage":"workspace"}})).await;
         let result = match thread {
             Ok(thread) => {
                 let thread_id = thread["thread"]["id"]
@@ -912,6 +959,37 @@ mod tests {
             extra: HashMap::new(),
         };
         assert!(conversation(&r).is_ok());
+        r.extra = serde_json::from_value(json!({
+            "tools": [], "functions": [], "tool_choice": "none",
+            "function_call": "none", "response_format": {"type":"text"},
+            "stop": [], "logprobs": false, "temperature": null,
+            "stream_options": {"include_usage":true}
+        }))
+        .unwrap();
+        assert!(conversation(&r).is_ok());
+        for (key, value, expected) in [
+            ("tools", json!([{"type":"function"}]), "Legacy"),
+            ("functions", json!([{"name":"test"}]), "Legacy"),
+            ("tool_choice", json!("auto"), "tool_choice"),
+            ("function_call", json!({"name":"test"}), "function_call"),
+            (
+                "response_format",
+                json!({"type":"json_object"}),
+                "response_format",
+            ),
+            ("temperature", json!(0.7), "temperature"),
+            ("top_p", json!(0.9), "top_p"),
+            ("max_tokens", json!(100), "max_tokens"),
+            ("max_completion_tokens", json!(100), "max_completion_tokens"),
+            ("stop", json!(["stop"]), "stop"),
+            ("logprobs", json!(true), "logprobs"),
+        ] {
+            r.extra.clear();
+            r.extra.insert(key.into(), value);
+            let error = conversation(&r).unwrap_err();
+            assert_eq!(error.0, StatusCode::BAD_REQUEST);
+            assert!(error.1.contains(expected), "missing parameter: {key}");
+        }
         r.extra.insert("tools".into(), json!([{"type":"function"}]));
         assert!(conversation(&r).is_err());
         r.extra.clear();

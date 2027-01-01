@@ -61,6 +61,7 @@ export function CodexConnection({ session, onExpired }: { session: string | null
       <p>Utilise une clé HubOne dédiée dans Open WebUI. La générer à nouveau révoque immédiatement la précédente.</p>
       <button className="quiet-button" disabled={busy} onClick={() => void act("/api-key", {})}>{status?.has_api_key ? "Remplacer la clé API" : "Générer une clé API"}</button>
       {key && <div className="codex-api-key"><label>Clé affichée une seule fois<input readOnly value={key} autoComplete="off" spellCheck={false} /></label><button className="quiet-button" onClick={() => { void navigator.clipboard.writeText(key).then(() => setCopied(true)).catch(() => setError("Copie manuellement la clé affichée.")); }}>{copied ? "Copiée" : "Copier"}</button><button className="quiet-button" onClick={() => setKey("")}>Masquer</button></div>}
+      <p>Dans Open WebUI, utilise <strong>Function Calling : Legacy</strong> pour ce modèle et laisse les paramètres avancés comme la température à <strong>Default</strong>. Ajoute une connexion séparée dans <strong>Images &amp; Videos</strong>, puis active Image dans le menu + de la conversation. Garde ton modèle de discussion sélectionné.</p>
       <small>Modèle d’images : <code>codex-image</code>. Le catalogue ne garantit pas l’accès : les droits et quotas sont vérifiés par OpenAI lors des requêtes.</small>
     </>}
     {status?.error && <p className="integration-error" role="alert">{status.error}</p>}

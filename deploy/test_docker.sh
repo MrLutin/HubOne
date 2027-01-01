@@ -68,6 +68,7 @@ cmp "$workdir/identity-before" "$workdir/identity-after"
 
 # The image must contain the pinned CLI and boot its actual app-server without an API key.
 docker exec "$container" /usr/local/bin/codex --version | grep -Fx 'codex-cli 0.180.0'
+docker exec "$container" test -x /usr/local/bin/codex-code-mode-host
 HUBONE_SMOKE_ADMIN_PASSWORD="$admin_password" python3 - "$workdir/ca.pem" <<'PYTEST'
 import json, os, ssl, sys, urllib.request
 context = ssl.create_default_context(cafile=sys.argv[1])
@@ -88,3 +89,6 @@ finally:
     opener.open(urllib.request.Request(base+'/api/admin/logout', data=b'', headers=headers)).close()
 print('PASS: packaged Codex app-server initializes with isolated credentials')
 PYTEST
+
+# Initialization alone misses AGENTS.md filesystem sandbox failures on Linux.
+python3 deploy/test_codex_packaged.py "$container"
